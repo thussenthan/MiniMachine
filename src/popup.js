@@ -37,9 +37,38 @@ document.addEventListener("DOMContentLoaded", () => {
                 target: { tabId: tabId },
                 files: ["src/components/utils.js", "src/content.js"],
             },
-            callback
+            (injectionResults) => {
+                if (chrome.runtime.lastError) {
+                    console.error(
+                        "Script injection failed:",
+                        chrome.runtime.lastError.message
+                    );
+                    return;
+                }
+                callback();
+            }
         );
     }
+
+    // Listen for mode changes and update buttons dynamically
+    chrome.storage.onChanged.addListener((changes, area) => {
+        if (area === "local" && changes.mode) {
+            const newMode = changes.mode.newValue;
+            // Update SonicScraper button
+            if (newMode === 2) {
+                SonicScraperButton.innerHTML = `<img src="assets/images/sonic-rolling.gif" alt="SonicScraper On">`;
+            } else {
+                SonicScraperButton.innerHTML = `<img src="assets/images/sonic.png" alt="SonicScraper Off">`;
+            }
+            SonicScraperButton.classList.toggle("active", newMode === 2);
+            // Ensure Get Data button off when mode is not 1
+            if (newMode !== 1) {
+                getDataButton.innerHTML = `<img src="assets/images/logo.png" alt="Get Data">`;
+                getDataButton.title = "Get Data";
+                getDataButton.classList.remove("collecting");
+            }
+        }
+    });
 
     // Toggle Get Data (mode 1) <-> off (mode 0)
     getDataButton.addEventListener("click", () => {
@@ -62,25 +91,32 @@ document.addEventListener("DOMContentLoaded", () => {
                 chrome.tabs.query(
                     { active: true, currentWindow: true },
                     (tabs) => {
-                        if (tabs[0]) {
-                            ensureContentScript(tabs[0].id, () => {
-                                chrome.tabs.sendMessage(
-                                    tabs[0].id,
-                                    {
-                                        action: "updateMode",
-                                        mode: newMode,
-                                    },
-                                    (response) => {
-                                        if (chrome.runtime.lastError) {
-                                            console.warn(
-                                                "Could not send updateMode message:",
-                                                chrome.runtime.lastError.message
-                                            );
-                                        }
-                                    }
-                                );
-                            });
+                        const tab = tabs[0];
+                        if (
+                            !tab ||
+                            !tab.url.startsWith(
+                                "https://www.nytimes.com/crosswords/"
+                            )
+                        ) {
+                            console.warn(
+                                "Get Data can only be used on NYT crossword pages."
+                            );
+                            return;
                         }
+                        ensureContentScript(tab.id, () => {
+                            chrome.tabs.sendMessage(
+                                tab.id,
+                                { action: "updateMode", mode: newMode },
+                                (response) => {
+                                    if (chrome.runtime.lastError) {
+                                        console.error(
+                                            "Message sending failed:",
+                                            chrome.runtime.lastError.message
+                                        );
+                                    }
+                                }
+                            );
+                        });
                     }
                 );
             });
@@ -89,36 +125,60 @@ document.addEventListener("DOMContentLoaded", () => {
 
     // Toggle SonicScraper (mode 2) <-> off (mode 0)
     SonicScraperButton.addEventListener("click", () => {
+        console.log("Popup: SonicScraper button clicked");
         chrome.storage.local.get({ mode: 0 }, (data) => {
             const newMode = data.mode === 2 ? 0 : 2;
-            chrome.storage.local.set({ mode: newMode }, () => {
-                if (newMode === 2) {
-                    SonicScraperButton.innerHTML = `<img src="assets/images/sonic-rolling.gif" alt="SonicScraper On">`;
-                } else {
-                    SonicScraperButton.innerHTML = `<img src="assets/images/sonic.png" alt="SonicScraper Off">`;
-                }
-                // Toggle active class for SonicScraper
-                SonicScraperButton.classList.toggle("active", newMode === 2);
-                // always turn Get Data off
-                getDataButton.innerHTML = `<img src="assets/images/logo.png" alt="Get Data">`;
-                getDataButton.title = "Get Data";
-                // Ensure collecting class removed when not collecting
-                getDataButton.classList.remove("collecting");
-                chrome.tabs.query(
-                    { active: true, currentWindow: true },
-                    (tabs) => {
-                        if (tabs[0]) {
-                            ensureContentScript(tabs[0].id, () => {
+            // atomically set mode and, if activating, reset SonicScraper state
+            chrome.storage.local.set(
+                {
+                    mode: newMode,
+                    ...(newMode === 2 && {
+                        sonicPhase: "start",
+                        archiveYear: 2014,
+                        archiveMonth: 8,
+                        sonicPending: [],
+                        sonicAll: [],
+                    }),
+                },
+                () => {
+                    if (newMode === 2) {
+                        SonicScraperButton.innerHTML = `<img src="assets/images/sonic-rolling.gif" alt="SonicScraper On">`;
+                    } else {
+                        SonicScraperButton.innerHTML = `<img src="assets/images/sonic.png" alt="SonicScraper Off">`;
+                    }
+                    // Toggle active class for SonicScraper
+                    SonicScraperButton.classList.toggle(
+                        "active",
+                        newMode === 2
+                    );
+                    // always turn Get Data off
+                    getDataButton.innerHTML = `<img src="assets/images/logo.png" alt="Get Data">`;
+                    getDataButton.title = "Get Data";
+                    // Ensure collecting class removed when not collecting
+                    getDataButton.classList.remove("collecting");
+                    chrome.tabs.query(
+                        { active: true, currentWindow: true },
+                        (tabs) => {
+                            const tab = tabs[0];
+                            if (
+                                !tab ||
+                                !tab.url.startsWith(
+                                    "https://www.nytimes.com/crosswords/"
+                                )
+                            ) {
+                                console.warn(
+                                    "SonicScraper can only be used on NYT crossword pages."
+                                );
+                                return;
+                            }
+                            ensureContentScript(tab.id, () => {
                                 chrome.tabs.sendMessage(
-                                    tabs[0].id,
-                                    {
-                                        action: "updateMode",
-                                        mode: newMode,
-                                    },
+                                    tab.id,
+                                    { action: "updateMode", mode: newMode },
                                     (response) => {
                                         if (chrome.runtime.lastError) {
-                                            console.warn(
-                                                "Could not send updateMode message:",
+                                            console.error(
+                                                "Message sending failed:",
                                                 chrome.runtime.lastError.message
                                             );
                                         }
@@ -126,9 +186,9 @@ document.addEventListener("DOMContentLoaded", () => {
                                 );
                             });
                         }
-                    }
-                );
-            });
+                    );
+                }
+            );
         });
     });
 
@@ -224,36 +284,28 @@ document.addEventListener("DOMContentLoaded", () => {
 
     // Wire up the button to go to most recent unsolved puzzle
     const goBtn = document.getElementById("goToLatestNull");
-    // Only show "Latest Unsolved" when on NYT Mini crossword pages
-    chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
-        const url = tabs[0]?.url || "";
-        if (
-            goBtn &&
-            !/^https:\/\/www\.nytimes\.com\/crosswords\/game\/mini/.test(url)
-        ) {
-            goBtn.style.display = "none";
-        }
-    });
     if (goBtn) {
         goBtn.addEventListener("click", () => {
-            // Navigate to nearest unsolved crossword starting from today
             chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
-                if (tabs[0]) {
-                    ensureContentScript(tabs[0].id, () => {
-                        chrome.tabs.sendMessage(
-                            tabs[0].id,
-                            {
-                                action: "navigateCrossword",
-                            },
-                            (response) => {
-                                if (chrome.runtime.lastError) {
-                                    console.warn(
-                                        "Could not send navigateCrossword message:",
-                                        chrome.runtime.lastError.message
-                                    );
-                                }
-                            }
-                        );
+                const tab = tabs[0];
+                const baseUrl = "https://www.nytimes.com/crosswords/game/mini";
+                // If not on a Mini Crossword URL, open base Mini page
+                if (!tab || !tab.url || !tab.url.startsWith(baseUrl)) {
+                    chrome.tabs.create({ url: baseUrl }, (newTab) => {
+                        if (newTab.id) {
+                            ensureContentScript(newTab.id, () => {
+                                chrome.tabs.sendMessage(newTab.id, {
+                                    action: "navigateCrossword",
+                                });
+                            });
+                        }
+                    });
+                } else {
+                    // On Mini Crossword page: navigate within current tab
+                    ensureContentScript(tab.id, () => {
+                        chrome.tabs.sendMessage(tab.id, {
+                            action: "navigateCrossword",
+                        });
                     });
                 }
             });
@@ -264,18 +316,9 @@ document.addEventListener("DOMContentLoaded", () => {
     chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
         if (tabs[0]) {
             ensureContentScript(tabs[0].id, () => {
-                chrome.tabs.sendMessage(
-                    tabs[0].id,
-                    { action: "showNavButton" },
-                    (response) => {
-                        if (chrome.runtime.lastError) {
-                            console.warn(
-                                "Could not send showNavButton message:",
-                                chrome.runtime.lastError.message
-                            );
-                        }
-                    }
-                );
+                chrome.tabs.sendMessage(tabs[0].id, {
+                    action: "showNavButton",
+                });
             });
         }
     });

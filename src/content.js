@@ -27,7 +27,8 @@ function removeNavButton() {
     }
 }
 
-let navObserver; // track the auto-nav observer
+var navObserver; // track the auto-nav observer
+var sonicActive = false; // guard to prevent multiple SonicScraper runs
 
 function resetModes() {
     removeNavButton();
@@ -42,7 +43,11 @@ function resetModes() {
 function initAutoNavigation() {
     resetModes();
     // Only show navigation button on NYT Mini crossword pages
-    if (!/^https:\/\/www\.nytimes\.com\/crosswords\/game\/mini(?:$|\/)/.test(window.location.href)) {
+    if (
+        !window.location.href.startsWith(
+            "https://www.nytimes.com/crosswords/game/mini"
+        )
+    ) {
         return;
     }
 
@@ -161,6 +166,24 @@ function initAutoNavigation() {
         });
         document.body.appendChild(button);
         console.log("Navigation button added.");
+        // Always watch for any timer update to record solve time (treat '0:00' as null)
+        waitForTimerElement(
+            'button[aria-label="Timer Play Button"] .timer-count'
+        ).then((timeStr) => {
+            const recordedTime =
+                !timeStr || timeStr === "0:00" ? null : timeStr;
+            const dateStr = `${
+                currentDate.getMonth() + 1
+            }/${currentDate.getDate()}/${currentDate.getFullYear()}`;
+            chrome.storage.local.get({ puzzles: [] }, (data) => {
+                const puzzles = data.puzzles;
+                const idx = puzzles.findIndex((p) => p.date === dateStr);
+                if (idx > -1) puzzles[idx].time = recordedTime;
+                else puzzles.push({ date: dateStr, time: recordedTime });
+            });
+        });
+        // Observe the congrats modal and navigate on completion
+        observeSolveAndNavigate(currentDate, isBaseUrl);
     });
 }
 
@@ -189,47 +212,7 @@ function runScrape() {
         chrome.runtime.sendMessage(
             { date: currentDate, time: solveTimeText },
             (response) => {
-                console.log("Puzzle data recorded.");
-                if (response?.next) {
-                    // Calculate the next date and navigate automatically.
-                    let currentPuzzleDate = new Date(year, month - 1, day);
-                    currentPuzzleDate.setDate(currentPuzzleDate.getDate() + 1);
-
-                    // Get today's date (without time component) for comparison.
-                    const today = getPublishedPuzzleDate();
-                    const currentDateOnly = new Date(
-                        today.getFullYear(),
-                        today.getMonth(),
-                        today.getDate()
-                    );
-
-                    // If the next puzzle date is today or in the future, stop auto-navigation.
-                    if (currentPuzzleDate > currentDateOnly) {
-                        console.log(
-                            "Reached current date. Stopping auto-navigation."
-                        );
-                        chrome.storage.local.set({ mode: 0 }, () => {
-                            chrome.runtime.sendMessage({
-                                action: "updateMode",
-                                mode: 0,
-                            });
-                            // Default back to auto-navigation mode
-                            initAutoNavigation();
-                        });
-                        return;
-                    }
-
-                    // Otherwise, format the next date as a URL.
-                    const nextYear = currentPuzzleDate.getFullYear();
-                    const nextMonth = String(
-                        currentPuzzleDate.getMonth() + 1
-                    ).padStart(2, "0");
-                    const nextDay = String(
-                        currentPuzzleDate.getDate()
-                    ).padStart(2, "0");
-                    const nextUrl = `https://www.nytimes.com/crosswords/game/mini/${nextYear}/${nextMonth}/${nextDay}`;
-                    window.location.href = nextUrl;
-                }
+                // Puzzle data recorded; no further navigation for sonic scraper
             }
         );
     });
@@ -237,134 +220,100 @@ function runScrape() {
 
 // State 2: SonicScraper mode function
 function runSonicScraper() {
-    resetModes();
-
-    const archiveStartYear = 2014;
-    const archiveStartMonth = 8;
-    const today = getPublishedPuzzleDate(); // use published date cutoff for today in ET
-    const currentYear = today.getFullYear();
-    const currentMonth = today.getMonth() + 1;
-
-    let pendingPuzzles = []; // Blue star puzzles needing time scraping.
-    let puzzleList = []; // All puzzles will have time null initially.
-
-    // Modified: Always add to puzzleList; if blue star exists, also queue for further scraping.
-    async function fetchArchive(year, month) {
-        let monthStr = String(month).padStart(2, "0");
-        let url = `https://www.nytimes.com/crosswords/archive/mini/${year}/${monthStr}`;
-        console.log("Opening archive in new tab:", url);
-        try {
-            const response = await fetch(url);
-            const html = await response.text();
-            let parser = new DOMParser();
-            let doc = parser.parseFromString(html, "text/html");
-            let items = doc.querySelectorAll(".archive_calendar-item");
-            items.forEach((item) => {
-                let progressIcon = item.querySelector(".progressIconContent");
-                let link = item.querySelector("a.puzzleAction");
-                let dayEl = item.querySelector(".date");
-                if (!dayEl || !link) return;
-                let day = dayEl.textContent.trim();
-                let puzzleDateStr = `${month}/${day}/${year}`;
-                // Always add the puzzle to puzzleList with time set to null.
-                puzzleList.push({ date: puzzleDateStr, time: null });
-                // If blue star exists, also add to pendingPuzzles for later time extraction.
-                if (
-                    progressIcon &&
-                    progressIcon.classList.contains("miniProgressBlueStar")
-                ) {
-                    pendingPuzzles.push({
-                        year,
-                        month,
-                        day,
-                        url:
-                            "https://www.nytimes.com" +
-                            link.getAttribute("href"),
-                        dateStr: puzzleDateStr,
-                    });
-                }
+    if (sonicActive) return; // already running
+    sonicActive = true;
+    // --- Fetch-based SonicScraper ---
+    (async () => {
+        console.log("SonicScraper: fetch-based mode starting");
+        // 1) fetch full archive with pagination
+        const startDate = "2014-08-01";
+        const endDate = new Date().toISOString().slice(0, 10);
+        const archiveUrl =
+            "https://www.nytimes.com/svc/crosswords/v3/puzzles.json";
+        const paramsBase = {
+            publish_type: "mini",
+            sort_order: "asc",
+            sort_by: "print_date",
+            date_start: startDate,
+            date_end: endDate,
+        };
+        const pageSize = 100;
+        let pageNumber = 0;
+        const archive = [];
+        const seenIds = new Set();
+        while (true) {
+            const params = new URLSearchParams(paramsBase);
+            params.set("page[size]", pageSize);
+            params.set("page[number]", pageNumber);
+            const resp = await fetch(`${archiveUrl}?${params.toString()}`, {
+                credentials: "include",
+                headers: { Accept: "application/json" },
             });
-        } catch (err) {
-            console.error("Error fetching archive for", year, month, err);
-        }
-    }
-
-    let fetchPromises = [];
-    let year = archiveStartYear;
-    let month = archiveStartMonth;
-    while (
-        year < currentYear ||
-        (year === currentYear && month <= currentMonth)
-    ) {
-        fetchPromises.push(fetchArchive(year, month));
-        month++;
-        if (month > 12) {
-            month = 1;
-            year++;
-        }
-    }
-
-    Promise.all(fetchPromises).then(() => {
-        console.log(
-            "Archive scraping complete. Pending puzzles:",
-            pendingPuzzles
-        );
-        function scrapePending(i) {
-            if (i >= pendingPuzzles.length) {
-                console.log(
-                    "Finished scraping pending puzzles. Final puzzleList:",
-                    puzzleList
-                );
-                return;
+            const json = await resp.json();
+            const chunk = json.results || [];
+            let newCount = 0;
+            for (const e of chunk) {
+                const pid = e.puzzle_id;
+                if (!seenIds.has(pid)) {
+                    seenIds.add(pid);
+                    archive.push(e);
+                    newCount++;
+                }
             }
-            let puzzle = pendingPuzzles[i];
-            console.log("Scraping puzzle:", puzzle.url);
-            fetch(puzzle.url)
-                .then((res) => res.text())
-                .then((html) => {
-                    let parser = new DOMParser();
-                    let doc = parser.parseFromString(html, "text/html");
-                    let solveTimeElements =
-                        doc.querySelectorAll("span.xwd__bold");
-                    let solveTimeText =
-                        solveTimeElements && solveTimeElements.length > 1
-                            ? solveTimeElements[1].textContent.trim()
-                            : null;
-                    if (
-                        solveTimeText &&
-                        solveTimeText.toLowerCase().includes("second")
-                    ) {
-                        const seconds = parseInt(solveTimeText);
-                        if (!isNaN(seconds)) {
-                            const minutes = Math.floor(seconds / 60);
-                            const remSeconds = seconds % 60;
-                            solveTimeText = `${minutes}:${remSeconds
-                                .toString()
-                                .padStart(2, "0")}`;
-                        }
-                    }
-                    let idx = puzzleList.findIndex(
-                        (p) => p.date === puzzle.dateStr
-                    );
-                    if (idx >= 0) {
-                        puzzleList[idx].time = solveTimeText;
-                    }
-                    console.log(
-                        `Puzzle on ${puzzle.dateStr} solved in ${solveTimeText}`
-                    );
-                    scrapePending(i + 1);
-                })
-                .catch((err) => {
-                    console.error("Error scraping puzzle:", err);
-                    scrapePending(i + 1);
-                });
+            console.log(
+                `SonicScraper: page ${pageNumber}: got ${chunk.length} entries, ${newCount} new`
+            );
+            // Stop pagination if no new entries (all puzzles fetched)
+            if (newCount === 0) break;
+            if (!chunk.length || chunk.length < pageSize) break;
+            pageNumber++;
         }
-        scrapePending(0);
-    });
+        // 2) fetch personal stats and flatten each entry
+        const rows = [];
+        for (const entry of archive) {
+            const entryFlat = flatten(entry);
+            const pid = entry.puzzle_id;
+            let gameJson = {};
+            try {
+                const gameRes = await fetch(
+                    `https://www.nytimes.com/svc/crosswords/v6/game/${pid}.json`,
+                    {
+                        credentials: "include",
+                        headers: { Accept: "application/json" },
+                    }
+                );
+                if (gameRes.ok) gameJson = await gameRes.json();
+                else
+                    console.warn(
+                        `SonicScraper: failed to fetch stats for ${pid}, status ${gameRes.status}`
+                    );
+            } catch (e) {
+                console.warn("SonicScraper: error fetching stats for", pid, e);
+            }
+            const gameFlat = flatten(gameJson);
+            rows.push({ ...entryFlat, ...gameFlat });
+        }
+        // 3) process and store parsed puzzles
+        if (!rows.length) {
+            console.warn("SonicScraper: no data to process");
+            return;
+        }
+        const parsedPuzzles = rows.map(parseRow);
+        chrome.storage.local.set({ puzzles: parsedPuzzles }, () => {
+            console.log("SonicScraper: saved", parsedPuzzles.length, "entries");
+            chrome.storage.local.set({ mode: 0 }, () => {
+                console.log("SonicScraper: mode reset to default");
+                chrome.runtime.sendMessage({ action: "updateMode", mode: 0 });
+                sonicActive = false; // reset guard after completion
+            });
+        });
+    })();
+    return;
 }
 
 // Listen for messages from the popup
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+    console.log("Content.js onMessage:", message);
     if (message.action === "showNavButton") {
         resetModes();
         initAutoNavigation();

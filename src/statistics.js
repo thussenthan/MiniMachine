@@ -639,49 +639,30 @@ document.addEventListener("DOMContentLoaded", () => {
         reader.onload = function (e) {
             const text = e.target.result;
             let lines = text.split("\n").filter((line) => line.trim() !== "");
-            // Remove header (assumes first line is "Date,Time")
-            lines.shift();
+            const headerLine = lines.shift();
+            const headers = headerLine.split(",").map((h) => h.trim());
             const importedPuzzles = [];
             lines.forEach((line) => {
-                const parts = line.split(",");
-                if (parts.length >= 2) {
-                    const date = parts[0].trim();
-                    const time = parts[1].trim();
-                    importedPuzzles.push({ date, time });
-                }
+                const parts = line.match(/(".*?"|[^",\s]+)(?=\s*,|\s*$)/g);
+                if (!parts || parts.length !== headers.length) return;
+                const row = {};
+                parts.forEach((val, i) => {
+                    const raw =
+                        val.startsWith('"') && val.endsWith('"')
+                            ? val.slice(1, -1)
+                            : val;
+                    row[headers[i]] = raw;
+                });
+                importedPuzzles.push(parseRow(row));
             });
-            // Merge imported puzzles with existing ones (replace duplicates by date)
-            chrome.storage.local.get({ puzzles: [] }, (data) => {
-                let existing = data.puzzles;
-                importedPuzzles.forEach((newPuzzle) => {
-                    const idx = existing.findIndex(
-                        (p) => p.date === newPuzzle.date
-                    );
-                    if (idx > -1) {
-                        // Replace existing puzzle with the new one
-                        existing[idx] = newPuzzle;
-                    } else {
-                        existing.push(newPuzzle);
-                    }
-                });
-                chrome.storage.local.set({ puzzles: existing }, () => {
-                    // Display a success message for 3 seconds.
-                    const importStatus =
-                        document.getElementById("importStatus");
-                    if (importStatus) {
-                        importStatus.textContent = "CSV import successful!";
-                        setTimeout(() => {
-                            importStatus.textContent = "";
-                        }, 3000);
-                    }
-                    console.log("CSV import complete.");
-                    // Update UI lists after importing.
-                    updateFilteredPuzzleList(7, "filteredList7");
-                    updateFilteredPuzzleList(30, "filteredList30");
-                    updateFilteredPuzzleList(365, "filteredList365");
-                    updateFilteredPuzzleList(10000, "filteredListAll");
-                    updateStats(); // <-- Update the statistics after import
-                });
+            // Overwrite storage with enriched puzzle objects
+            chrome.storage.local.set({ puzzles: importedPuzzles }, () => {
+                // Refresh UI lists and stats
+                updateFilteredPuzzleList(7, "filteredList7");
+                updateFilteredPuzzleList(30, "filteredList30");
+                updateFilteredPuzzleList(365, "filteredList365");
+                updateFilteredPuzzleList(10000, "filteredListAll");
+                updateStats();
             });
         };
         reader.readAsText(file);
@@ -1082,15 +1063,46 @@ document.addEventListener("DOMContentLoaded", () => {
         });
     }
 
-    updateStats();
+    // Function to populate raw data table below the statistics grid
+    function renderRawDataTable() {
+        const table = document.getElementById("rawDataTable");
+        chrome.storage.local.get({ puzzles: [] }, ({ puzzles }) => {
+            if (!puzzles || puzzles.length === 0) {
+                table.innerHTML =
+                    '<tr><td style="padding:8px;">No raw data available.</td></tr>';
+                return;
+            }
+            const headers = Object.keys(puzzles[0]);
+            let html = "<thead><tr>";
+            headers.forEach((key) => {
+                html += `<th style="border:1px solid var(--border-color);padding:8px;text-align:left;">${key}</th>`;
+            });
+            html += "</tr></thead><tbody>";
+            puzzles.forEach((row) => {
+                html += "<tr>";
+                headers.forEach((key) => {
+                    html += `<td style="border:1px solid var(--border-color);padding:8px;">${
+                        row[key] ?? ""
+                    }</td>`;
+                });
+                html += "</tr>";
+            });
+            html += "</tbody>";
+            table.innerHTML = html;
+        });
+    }
 
-    // Listen for changes in chrome storage and update the puzzle list in realtime.
+    updateStats();
+    renderRawDataTable();
+
+    // Listen for changes in chrome storage and update the puzzle list and raw table in realtime.
     chrome.storage.onChanged.addListener((changes, areaName) => {
         if (areaName === "local" && changes.puzzles) {
             updateFilteredPuzzleList(7, "filteredList7");
             updateFilteredPuzzleList(30, "filteredList30");
             updateFilteredPuzzleList(365, "filteredList365");
             updateFilteredPuzzleList(10000, "filteredListAll");
+            renderRawDataTable();
         }
     });
 });

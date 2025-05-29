@@ -145,9 +145,6 @@ function navigateToNearestUnsolved(startDate, puzzles, isBaseUrl = false) {
 function observeSolveAndNavigate(currentDate, isBaseUrl = false) {
     // Observe the solve modal; track in navObserver for cleanup
     navObserver = new MutationObserver(() => {
-        console.log(
-            "observeSolveAndNavigate: mutation detected, checking for congrats modal"
-        );
         const solveTimeElements = document.querySelectorAll(
             "div.mini__congrats-modal--message span.xwd__bold"
         );
@@ -177,14 +174,13 @@ function observeSolveAndNavigate(currentDate, isBaseUrl = false) {
                 if (idx > -1) puzzles[idx].time = solveTimeText;
                 else puzzles.push({ date: puzzleDateStr, time: solveTimeText });
                 chrome.storage.local.set({ puzzles }, () => {
-                    // After recording solve time, navigate to the next unsolved puzzle
-                    setTimeout(() => {
-                        navigateToNearestUnsolved(
-                            currentDate,
-                            puzzles,
-                            isBaseUrl
-                        );
-                    }, 1500);
+                    // After recording solve time, start the auto-navigation loop
+                    chrome.storage.local.set({ autoNavActive: true }, () => {
+                        // slight delay to ensure modal has closed
+                        setTimeout(() => {
+                            startAutoNavigationLoop();
+                        }, 500);
+                    });
                 });
             });
             navObserver.disconnect();
@@ -222,9 +218,6 @@ function startAutoNavigationLoop() {
 
 // Helper: Navigate backwards from today's date for crossword button
 function navigateCrossword() {
-    chrome.storage.local.get({ puzzles: [] }, (data) => {
-        const puzzles = data.puzzles;
-        const today = getPublishedPuzzleDate();
-        navigateToNearestUnsolved(today, puzzles, true);
-    });
+    // Start full auto-navigation loop from today's puzzle
+    startAutoNavigationLoop();
 }
