@@ -1,7 +1,7 @@
 {
     "manifest_version": 3,
     "name": "MiniMachine",
-    "version": "1.0",
+    "version": "2.0",
     "description": "Auto-navigates, extracts puzzle times, and computes statistics for NYT mini crossword puzzles.",
     "icons": {
         "16": "assets/images/logo.png",

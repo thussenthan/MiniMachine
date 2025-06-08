@@ -4,7 +4,6 @@
         <meta charset="UTF-8" />
         <title>Statistics - MiniMachine</title>
         <style>
-            /* Modern variables and resets */
             :root {
                 --primary-bg: #121212;
                 --card-bg: #1e1e1e;
@@ -251,6 +250,16 @@
             </div>
             <div class="grid-item">
                 <canvas id="histChartAll" width="300" height="200"></canvas>
+            </div>
+        </div>
+        
+        <!-- Raw puzzles list table -->
+        <div class="grid-item" style="margin-top:20px;">
+            <h2>All Puzzles Data</h2>
+            <div style="max-height:300px; overflow-y:auto;">
+                <table id="rawDataTable" style="width:100%; border-collapse: collapse;">
+                    <!-- Populated by statistics.js -->
+                </table>
             </div>
         </div>
 

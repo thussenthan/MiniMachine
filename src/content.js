@@ -187,128 +187,132 @@ function initAutoNavigation() {
     });
 }
 
-// State 1: Scraping mode (gathers data without auto-navigation)
-function runScrape() {
-    resetModes();
-    console.log("Scrape mode active. Gathering puzzle data.");
+// Constants and helpers for SonicScraper (from test.py)
+const V3_URL =
+    "https://www.nytimes.com/svc/crosswords/v3/36569100/puzzles.json";
+const V6_GAME = (id) =>
+    `https://www.nytimes.com/svc/crosswords/v6/game/${id}.json`;
 
-    // Extract date parts from URL.
-    const urlParts = window.location.pathname.split("/");
-    if (urlParts.length < 7) {
-        console.error("Unexpected URL structure; cannot extract date.");
-        return;
+// Generate list of [start,end] date strings in 100-day increments
+function generateQuarters(start, end) {
+    const ranges = [];
+    let current = new Date(start);
+    const endDate = new Date(end);
+    while (current <= endDate) {
+        const rangeStart = current.toISOString().slice(0, 10);
+        let next = new Date(current);
+        next.setDate(next.getDate() + 99);
+        if (next > endDate) next = endDate;
+        const rangeEnd = next.toISOString().slice(0, 10);
+        ranges.push([rangeStart, rangeEnd]);
+        current = new Date(next);
+        current.setDate(current.getDate() + 1);
     }
-    const year = urlParts[4];
-    const month = parseInt(urlParts[5], 10); // Converts "03" to 3
-    const day = parseInt(urlParts[6], 10); // Converts "07" to 7
-    const currentDate = `${month}/${day}/${year}`;
-
-    waitForTimerElement(
-        'button[aria-label="Timer Play Button"] .timer-count'
-    ).then((solveTimeText) => {
-        console.log("Solve Time:", solveTimeText);
-        // Send the puzzle data to the background script for storage,
-        // even if solveTimeText is null (for puzzles with a time of "0:00").
-        chrome.runtime.sendMessage(
-            { date: currentDate, time: solveTimeText },
-            (response) => {
-                // Puzzle data recorded; no further navigation for sonic scraper
-            }
-        );
-    });
+    return ranges;
 }
 
-// State 2: SonicScraper mode function
-function runSonicScraper() {
-    if (sonicActive) return; // already running
+// Parse game stats, matching test.py logic
+function parseGameStats(data) {
+    const cells = data.board?.cells || [];
+    const calcs = data.calcs || {};
+    const firsts = data.firsts || {};
+    const solved = calcs.solved || false;
+    const secondsSpent = calcs.secondsSpentSolving || 0;
+    const openTs = firsts.opened || 0;
+    const solveTs = firsts.solved || 0;
+    const timeToFirstReveal = solveTs - openTs;
+    const totalGuesses = cells.filter((c) => !c.blank).length;
+    const correctGuesses = cells.filter((c) => c.confirmed).length;
+    const wrongGuesses = totalGuesses - correctGuesses;
+    const firstCheckTs = firsts.checked;
+    const timeToFirstCheck =
+        firstCheckTs == null ? null : firstCheckTs - openTs;
+    const reveals = cells.filter((c) => c.revealed).length;
+    const checks = cells.filter((c) => c.checked).length;
+    return {
+        solved,
+        secondsSpent,
+        timeToFirstCheck,
+        timeToFirstReveal,
+        totalGuesses,
+        correctGuesses,
+        wrongGuesses,
+        reveals,
+        checks,
+        lastSolve: solveTs,
+    };
+}
+
+// State 2: SonicScraper mode function (rewritten with concurrency and correct parser)
+async function runSonicScraper() {
+    if (sonicActive) return;
     sonicActive = true;
-    // --- Fetch-based SonicScraper ---
-    (async () => {
-        console.log("SonicScraper: fetch-based mode starting");
-        // 1) fetch full archive with pagination
-        const startDate = "2014-08-01";
-        const endDate = new Date().toISOString().slice(0, 10);
-        const archiveUrl =
-            "https://www.nytimes.com/svc/crosswords/v3/puzzles.json";
-        const paramsBase = {
-            publish_type: "mini",
-            sort_order: "asc",
-            sort_by: "print_date",
-            date_start: startDate,
-            date_end: endDate,
-        };
-        const pageSize = 100;
-        let pageNumber = 0;
-        const archive = [];
-        const seenIds = new Set();
-        while (true) {
-            const params = new URLSearchParams(paramsBase);
-            params.set("page[size]", pageSize);
-            params.set("page[number]", pageNumber);
-            const resp = await fetch(`${archiveUrl}?${params.toString()}`, {
-                credentials: "include",
-                headers: { Accept: "application/json" },
-            });
-            const json = await resp.json();
-            const chunk = json.results || [];
-            let newCount = 0;
-            for (const e of chunk) {
-                const pid = e.puzzle_id;
-                if (!seenIds.has(pid)) {
-                    seenIds.add(pid);
-                    archive.push(e);
-                    newCount++;
-                }
-            }
-            console.log(
-                `SonicScraper: page ${pageNumber}: got ${chunk.length} entries, ${newCount} new`
+    const startDate = "2014-08-21";
+    const endDate = new Date().toISOString().slice(0, 10);
+    const ranges = generateQuarters(startDate, endDate);
+    let metas = [];
+    // fetch metadata ranges sequentially
+    for (const [start, end] of ranges) {
+        try {
+            const resp = await fetch(
+                `${V3_URL}?publish_type=mini&date_start=${start}&date_end=${end}`
             );
-            // Stop pagination if no new entries (all puzzles fetched)
-            if (newCount === 0) break;
-            if (!chunk.length || chunk.length < pageSize) break;
-            pageNumber++;
+            const batch = (await resp.json()).results || [];
+            metas.push(...batch);
+        } catch (err) {
+            console.error("Meta fetch error", start, end, err);
         }
-        // 2) fetch personal stats and flatten each entry
-        const rows = [];
-        for (const entry of archive) {
-            const entryFlat = flatten(entry);
-            const pid = entry.puzzle_id;
-            let gameJson = {};
+    }
+    // dedupe and sort
+    const byId = {};
+    metas.forEach((m) => {
+        byId[m.puzzle_id] = m;
+    });
+    metas = Object.values(byId).sort((a, b) =>
+        a.print_date.localeCompare(b.print_date)
+    );
+    // fetch games with limited concurrency
+    const rows = [];
+    const concurrency = 10;
+    let idx = 0;
+    async function worker() {
+        while (true) {
+            let meta;
+            // sync index grab
+            if (idx < metas.length) meta = metas[idx++];
+            else break;
             try {
-                const gameRes = await fetch(
-                    `https://www.nytimes.com/svc/crosswords/v6/game/${pid}.json`,
-                    {
-                        credentials: "include",
-                        headers: { Accept: "application/json" },
-                    }
-                );
-                if (gameRes.ok) gameJson = await gameRes.json();
-                else
-                    console.warn(
-                        `SonicScraper: failed to fetch stats for ${pid}, status ${gameRes.status}`
-                    );
-            } catch (e) {
-                console.warn("SonicScraper: error fetching stats for", pid, e);
+                const data = await (
+                    await fetch(V6_GAME(meta.puzzle_id))
+                ).json();
+                const stats = parseGameStats(data);
+                if (!stats.solved) continue;
+                const [y, m, d] = meta.print_date.split("-");
+                rows.push({
+                    puzzleID: meta.puzzle_id,
+                    publishDate: `${Number(m)}/${Number(d)}/${y}`,
+                    secondsSpent: stats.secondsSpent,
+                    timeToFirstCheck: stats.timeToFirstCheck,
+                    timeToFirstReveal: stats.timeToFirstReveal,
+                    totalGuesses: stats.totalGuesses,
+                    correctGuesses: stats.correctGuesses,
+                    wrongGuesses: stats.wrongGuesses,
+                    reveals: stats.reveals,
+                    checks: stats.checks,
+                    lastSolve: stats.lastSolve,
+                });
+            } catch (err) {
+                console.error("Game fetch error", meta && meta.puzzle_id, err);
             }
-            const gameFlat = flatten(gameJson);
-            rows.push({ ...entryFlat, ...gameFlat });
         }
-        // 3) process and store parsed puzzles
-        if (!rows.length) {
-            console.warn("SonicScraper: no data to process");
-            return;
-        }
-        const parsedPuzzles = rows.map(parseRow);
-        chrome.storage.local.set({ puzzles: parsedPuzzles }, () => {
-            console.log("SonicScraper: saved", parsedPuzzles.length, "entries");
-            chrome.storage.local.set({ mode: 0 }, () => {
-                console.log("SonicScraper: mode reset to default");
-                chrome.runtime.sendMessage({ action: "updateMode", mode: 0 });
-                sonicActive = false; // reset guard after completion
-            });
-        });
-    })();
-    return;
+    }
+    // launch workers
+    await Promise.all(Array(concurrency).fill().map(worker));
+    // store results
+    chrome.storage.local.set({ puzzles: rows }, () => {
+        console.log("SonicScraper complete,", rows.length, "solved puzzles");
+        sonicActive = false;
+    });
 }
 
 // Listen for messages from the popup
@@ -337,9 +341,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
             });
         });
     }
-    if (message.mode === 1) {
-        runScrape();
-    } else if (message.mode === 2) {
+    if (message.mode === 2) {
         runSonicScraper();
     } else {
         initAutoNavigation();
@@ -348,9 +350,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
 // On initial load: choose mode or resume auto-navigation
 chrome.storage.local.get({ mode: 0, autoNavActive: false }, (data) => {
-    if (data.mode === 1) {
-        runScrape();
-    } else if (data.mode === 2) {
+    if (data.mode === 2) {
         runSonicScraper();
     } else {
         if (data.autoNavActive) {

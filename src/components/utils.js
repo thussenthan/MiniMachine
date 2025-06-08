@@ -221,3 +221,113 @@ function navigateCrossword() {
     // Start full auto-navigation loop from today's puzzle
     startAutoNavigationLoop();
 }
+
+// Helper: Convert "m:ss" to seconds.
+function timeToSeconds(timeString) {
+    if (!timeString) return null;
+    const parts = timeString.split(":");
+    if (parts.length !== 2) return null;
+    const minutes = parseInt(parts[0].trim(), 10);
+    const seconds = parseInt(parts[1].trim(), 10);
+    return minutes * 60 + seconds;
+}
+
+// Helper: Create a list item for a puzzle, bolding it if the date is a Saturday.
+function createPuzzleListItem(puzzle) {
+    const li = document.createElement("li");
+    const puzzleDate = new Date(puzzle.date);
+    if (puzzleDate.getDay() === 6) {
+        li.classList.add("saturday");
+        li.innerHTML = `<strong>Date: ${puzzle.date}, Time: ${puzzle.time}</strong>`;
+    } else {
+        li.textContent = `Date: ${puzzle.date}, Time: ${puzzle.time}`;
+    }
+    return li;
+}
+
+// Helper: Filters puzzles by weekday (Saturday vs non-Saturday).
+function filterPuzzleData(puzzles, saturdaysOnly) {
+    return puzzles.filter((p) => {
+        const dateObj = new Date(p.date);
+        return saturdaysOnly ? dateObj.getDay() === 6 : dateObj.getDay() !== 6;
+    });
+}
+
+// Helper: Filters puzzles to only those within the last 'days' days.
+function filterPuzzlesByDays(puzzles, days) {
+    const today = getPublishedPuzzleDate();
+    const startDate = new Date(today);
+    startDate.setDate(today.getDate() - days);
+    return puzzles.filter((p) => new Date(p.date) >= startDate);
+}
+
+// Helper: Create a zoomable chart overlay using Chart.js zoom plugin.
+function zoomChart(chartType, data, options) {
+    const overlay = document.createElement("div");
+    overlay.style.position = "fixed";
+    overlay.style.top = "0";
+    overlay.style.left = "0";
+    overlay.style.width = "100vw";
+    overlay.style.height = "100vh";
+    overlay.style.backgroundColor = "rgba(0, 0, 0, 0.8)";
+    overlay.style.display = "flex";
+    overlay.style.alignItems = "center";
+    overlay.style.justifyContent = "center";
+    overlay.style.zIndex = "10000";
+
+    const container = document.createElement("div");
+    container.style.width = "75vw";
+    container.style.height = "75vh";
+    container.style.backgroundColor = "#000";
+    container.style.padding = "10px";
+    container.style.boxSizing = "border-box";
+
+    const fullCanvas = document.createElement("canvas");
+    fullCanvas.width = container.clientWidth;
+    fullCanvas.height = container.clientHeight;
+
+    container.appendChild(fullCanvas);
+    overlay.appendChild(container);
+    document.body.appendChild(overlay);
+
+    const zoomOptions = {
+        plugins: {
+            zoom: {
+                zoom: {
+                    wheel: { enabled: true },
+                    pinch: { enabled: true },
+                    mode: "x",
+                },
+                pan: { enabled: true, mode: "x" },
+            },
+        },
+    };
+    options.plugins = Object.assign({}, options.plugins, zoomOptions.plugins);
+
+    new Chart(fullCanvas, {
+        type: chartType,
+        data,
+        options: Object.assign({}, options, {
+            scales: {
+                x: {
+                    title: { display: false, text: "", color: "#fff" },
+                    grid: { color: "rgba(255,255,255,0.2)" },
+                    ticks: { color: "#fff" },
+                },
+                y: {
+                    title: {
+                        display: true,
+                        text: options.scales?.y?.title?.text || "Time (sec)",
+                        color: "#fff",
+                    },
+                    grid: { color: "rgba(255,255,255,0.2)" },
+                    ticks: { color: "#fff" },
+                },
+            },
+        }),
+    });
+
+    overlay.addEventListener("click", (e) => {
+        if (e.target === overlay) document.body.removeChild(overlay);
+    });
+}

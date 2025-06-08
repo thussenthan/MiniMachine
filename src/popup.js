@@ -5,68 +5,36 @@ document.addEventListener("DOMContentLoaded", () => {
     const puzzleList = document.getElementById("puzzleList");
     const SonicScraperButton = document.getElementById("SonicScraper");
 
-    console.log("Popup loaded.");
-
-    // Check current mode and update the button label and icon accordingly
-    chrome.storage.local.get({ mode: 0 }, (data) => {
-        if (data.mode === undefined) {
-            chrome.storage.local.set({ mode: 0 }); // Set to auto-navigation (0) by default
-        }
+    // Helper: update UI for Get Data and SonicScraper buttons based on mode
+    function refreshModeUI(mode) {
+        // Get Data button: mode 1 is active
         getDataButton.innerHTML =
-            data.mode === 1
+            mode === 1
                 ? `<img src="assets/images/thinking_robot.gif" alt="Stop Getting Data">`
                 : `<img src="assets/images/logo.png" alt="Get Data">`;
-        getDataButton.title =
-            data.mode === 1 ? "Stop Getting Data" : "Get Data";
-        // Add or remove collecting class based on mode
-        getDataButton.classList.toggle("collecting", data.mode === 1);
-
-        if (data.mode === 2) {
-            SonicScraperButton.innerHTML = `<img src="assets/images/sonic-rolling.gif" alt="SonicScraper On">`;
-        } else {
-            SonicScraperButton.innerHTML = `<img src="assets/images/sonic.png" alt="SonicScraper Off">`;
-        }
-        // Toggle active class for SonicScraper
-        SonicScraperButton.classList.toggle("active", data.mode === 2);
-    });
-
-    // Helper: ensure content scripts are injected before messaging
-    function ensureContentScript(tabId, callback) {
-        chrome.scripting.executeScript(
-            {
-                target: { tabId: tabId },
-                files: ["src/components/utils.js", "src/content.js"],
-            },
-            (injectionResults) => {
-                if (chrome.runtime.lastError) {
-                    console.error(
-                        "Script injection failed:",
-                        chrome.runtime.lastError.message
-                    );
-                    return;
-                }
-                callback();
-            }
-        );
+        getDataButton.title = mode === 1 ? "Stop Getting Data" : "Get Data";
+        getDataButton.classList.toggle("collecting", mode === 1);
+        // SonicScraper button: mode 2 is active
+        SonicScraperButton.innerHTML =
+            mode === 2
+                ? `<img src="assets/images/sonic-rolling.gif" alt="SonicScraper On">`
+                : `<img src="assets/images/sonic.png" alt="SonicScraper Off">`;
+        SonicScraperButton.classList.toggle("active", mode === 2);
     }
+
+    // Initialize mode UI
+    chrome.storage.local.get({ mode: 0 }, (data) => {
+        const mode = data.mode;
+        if (mode === undefined) {
+            chrome.storage.local.set({ mode: 0 });
+        }
+        refreshModeUI(mode ?? 0);
+    });
 
     // Listen for mode changes and update buttons dynamically
     chrome.storage.onChanged.addListener((changes, area) => {
         if (area === "local" && changes.mode) {
-            const newMode = changes.mode.newValue;
-            // Update SonicScraper button
-            if (newMode === 2) {
-                SonicScraperButton.innerHTML = `<img src="assets/images/sonic-rolling.gif" alt="SonicScraper On">`;
-            } else {
-                SonicScraperButton.innerHTML = `<img src="assets/images/sonic.png" alt="SonicScraper Off">`;
-            }
-            SonicScraperButton.classList.toggle("active", newMode === 2);
-            // Ensure Get Data button off when mode is not 1
-            if (newMode !== 1) {
-                getDataButton.innerHTML = `<img src="assets/images/logo.png" alt="Get Data">`;
-                getDataButton.title = "Get Data";
-                getDataButton.classList.remove("collecting");
-            }
+            refreshModeUI(changes.mode.newValue);
         }
     });
 
@@ -75,19 +43,10 @@ document.addEventListener("DOMContentLoaded", () => {
         chrome.storage.local.get({ mode: 0 }, (data) => {
             const newMode = data.mode === 1 ? 0 : 1;
             chrome.storage.local.set({ mode: newMode }, () => {
-                getDataButton.innerHTML =
-                    newMode === 1
-                        ? `<img src="assets/images/thinking_robot.gif" alt="Stop Getting Data">`
-                        : `<img src="assets/images/logo.png" alt="Get Data">`;
-                getDataButton.title =
-                    newMode === 1 ? "Stop Getting Data" : "Get Data";
-                // Toggle collecting class
-                getDataButton.classList.toggle("collecting", newMode === 1);
+                // Update UI
+                refreshModeUI(newMode);
 
-                // always turn SonicScraper off
-                SonicScraperButton.innerHTML = `<img src="assets/images/sonic.png" alt="SonicScraper Off">`;
-                SonicScraperButton.classList.remove("active");
-                // notify content
+                // notify content script
                 chrome.tabs.query(
                     { active: true, currentWindow: true },
                     (tabs) => {
@@ -103,20 +62,18 @@ document.addEventListener("DOMContentLoaded", () => {
                             );
                             return;
                         }
-                        ensureContentScript(tab.id, () => {
-                            chrome.tabs.sendMessage(
-                                tab.id,
-                                { action: "updateMode", mode: newMode },
-                                (response) => {
-                                    if (chrome.runtime.lastError) {
-                                        console.error(
-                                            "Message sending failed:",
-                                            chrome.runtime.lastError.message
-                                        );
-                                    }
+                        chrome.tabs.sendMessage(
+                            tab.id,
+                            { action: "updateMode", mode: newMode },
+                            (response) => {
+                                if (chrome.runtime.lastError) {
+                                    console.error(
+                                        "Message sending failed:",
+                                        chrome.runtime.lastError.message
+                                    );
                                 }
-                            );
-                        });
+                            }
+                        );
                     }
                 );
             });
@@ -125,10 +82,9 @@ document.addEventListener("DOMContentLoaded", () => {
 
     // Toggle SonicScraper (mode 2) <-> off (mode 0)
     SonicScraperButton.addEventListener("click", () => {
-        console.log("Popup: SonicScraper button clicked");
         chrome.storage.local.get({ mode: 0 }, (data) => {
             const newMode = data.mode === 2 ? 0 : 2;
-            // atomically set mode and, if activating, reset SonicScraper state
+            // atomically set mode and reset SonicScraper state if activating
             chrome.storage.local.set(
                 {
                     mode: newMode,
@@ -141,21 +97,10 @@ document.addEventListener("DOMContentLoaded", () => {
                     }),
                 },
                 () => {
-                    if (newMode === 2) {
-                        SonicScraperButton.innerHTML = `<img src="assets/images/sonic-rolling.gif" alt="SonicScraper On">`;
-                    } else {
-                        SonicScraperButton.innerHTML = `<img src="assets/images/sonic.png" alt="SonicScraper Off">`;
-                    }
-                    // Toggle active class for SonicScraper
-                    SonicScraperButton.classList.toggle(
-                        "active",
-                        newMode === 2
-                    );
-                    // always turn Get Data off
-                    getDataButton.innerHTML = `<img src="assets/images/logo.png" alt="Get Data">`;
-                    getDataButton.title = "Get Data";
-                    // Ensure collecting class removed when not collecting
-                    getDataButton.classList.remove("collecting");
+                    // Update UI
+                    refreshModeUI(newMode);
+
+                    // notify content script
                     chrome.tabs.query(
                         { active: true, currentWindow: true },
                         (tabs) => {
@@ -171,20 +116,18 @@ document.addEventListener("DOMContentLoaded", () => {
                                 );
                                 return;
                             }
-                            ensureContentScript(tab.id, () => {
-                                chrome.tabs.sendMessage(
-                                    tab.id,
-                                    { action: "updateMode", mode: newMode },
-                                    (response) => {
-                                        if (chrome.runtime.lastError) {
-                                            console.error(
-                                                "Message sending failed:",
-                                                chrome.runtime.lastError.message
-                                            );
-                                        }
+                            chrome.tabs.sendMessage(
+                                tab.id,
+                                { action: "updateMode", mode: newMode },
+                                (response) => {
+                                    if (chrome.runtime.lastError) {
+                                        console.error(
+                                            "Message sending failed:",
+                                            chrome.runtime.lastError.message
+                                        );
                                     }
-                                );
-                            });
+                                }
+                            );
                         }
                     );
                 }
@@ -197,29 +140,7 @@ document.addEventListener("DOMContentLoaded", () => {
         chrome.tabs.create({ url: chrome.runtime.getURL("statistics.html") });
     });
 
-    // Helper: Convert "m:ss" to seconds.
-    function timeToSeconds(timeString) {
-        if (!timeString) return null;
-        const parts = timeString.split(":");
-        if (parts.length !== 2) return null;
-        const minutes = parseInt(parts[0].trim(), 10);
-        const seconds = parseInt(parts[1].trim(), 10);
-        return minutes * 60 + seconds;
-    }
-
-    // Helper: Create a list item for a puzzle, bolding it if the date is a Saturday.
-    function createPuzzleListItem(puzzle) {
-        const li = document.createElement("li");
-        const puzzleDate = new Date(puzzle.date);
-        if (puzzleDate.getDay() === 6) {
-            // Saturday: add accent class
-            li.classList.add("saturday");
-            li.innerHTML = `<strong>Date: ${puzzle.date}, Time: ${puzzle.time}</strong>`;
-        } else {
-            li.textContent = `Date: ${puzzle.date}, Time: ${puzzle.time}`;
-        }
-        return li;
-    }
+    // Removed local helper definitions for timeToSeconds and createPuzzleListItem (now in utils.js)
 
     // Function to update the displayed list of puzzles in storage
     function updatePuzzleList() {
@@ -289,37 +210,22 @@ document.addEventListener("DOMContentLoaded", () => {
             chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
                 const tab = tabs[0];
                 const baseUrl = "https://www.nytimes.com/crosswords/game/mini";
-                // If not on a Mini Crossword URL, open base Mini page
+                // If not on a Mini Crossword URL, open base Mini page and then navigate
                 if (!tab || !tab.url || !tab.url.startsWith(baseUrl)) {
                     chrome.tabs.create({ url: baseUrl }, (newTab) => {
                         if (newTab.id) {
-                            ensureContentScript(newTab.id, () => {
-                                chrome.tabs.sendMessage(newTab.id, {
-                                    action: "navigateCrossword",
-                                });
+                            chrome.tabs.sendMessage(newTab.id, {
+                                action: "navigateCrossword",
                             });
                         }
                     });
                 } else {
-                    // On Mini Crossword page: navigate within current tab
-                    ensureContentScript(tab.id, () => {
-                        chrome.tabs.sendMessage(tab.id, {
-                            action: "navigateCrossword",
-                        });
+                    // Already on Mini page: send navigation message
+                    chrome.tabs.sendMessage(tab.id, {
+                        action: "navigateCrossword",
                     });
                 }
             });
         });
     }
-
-    // Show navigation button when popup opens
-    chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
-        if (tabs[0]) {
-            ensureContentScript(tabs[0].id, () => {
-                chrome.tabs.sendMessage(tabs[0].id, {
-                    action: "showNavButton",
-                });
-            });
-        }
-    });
 });
