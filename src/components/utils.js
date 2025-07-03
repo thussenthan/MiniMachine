@@ -331,3 +331,109 @@ function zoomChart(chartType, data, options) {
         if (e.target === overlay) document.body.removeChild(overlay);
     });
 }
+
+// Helper: wait for an element's text (optional, used in scraping mode)
+function waitForTimerElement(selector, maxWait = 1500) {
+    return new Promise((resolve) => {
+        const intervalTime = 100; // check every 100ms
+        let timeElapsed = 0;
+        const interval = setInterval(() => {
+            const element = document.querySelector(selector);
+            if (element && element.innerText.trim() !== "0:00") {
+                clearInterval(interval);
+                const text = element.innerText.trim();
+                resolve(text.toLowerCase() === "null" ? null : text);
+                return;
+            }
+            timeElapsed += intervalTime;
+            if (timeElapsed >= maxWait) {
+                clearInterval(interval);
+                resolve(null);
+            }
+        }, intervalTime);
+    });
+}
+
+// Helper: generate list of [start,end] date strings in 100-day increments
+function generateQuarters(start, end) {
+    const ranges = [];
+    let current = new Date(start);
+    const endDate = new Date(end);
+    while (current <= endDate) {
+        const rangeStart = current.toISOString().slice(0, 10);
+        let next = new Date(current);
+        next.setDate(next.getDate() + 99);
+        if (next > endDate) next = endDate;
+        const rangeEnd = next.toISOString().slice(0, 10);
+        ranges.push([rangeStart, rangeEnd]);
+        current = new Date(next);
+        current.setDate(current.getDate() + 1);
+    }
+    return ranges;
+}
+
+// Helper: parse game stats from NYT crossword API response
+function parseGameStats(data) {
+    const cells = data.board?.cells || [];
+    const calcs = data.calcs || {};
+    const firsts = data.firsts || {};
+    const solved = calcs.solved || false;
+    const secondsSpent = calcs.secondsSpentSolving || 0;
+    const openTs = firsts.opened || 0;
+    const solveTs = firsts.solved || 0;
+    const timeToFirstReveal = solveTs - openTs;
+    const totalGuesses = cells.filter((c) => !c.blank).length;
+    const correctGuesses = cells.filter((c) => c.confirmed).length;
+    const wrongGuesses = totalGuesses - correctGuesses;
+    const firstCheckTs = firsts.checked;
+    const timeToFirstCheck =
+        firstCheckTs == null ? null : firstCheckTs - openTs;
+    const reveals = cells.filter((c) => c.revealed).length;
+    const checks = cells.filter((c) => c.checked).length;
+    return {
+        solved,
+        secondsSpent,
+        timeToFirstCheck,
+        timeToFirstReveal,
+        totalGuesses,
+        correctGuesses,
+        wrongGuesses,
+        reveals,
+        checks,
+        lastSolve: solveTs,
+    };
+}
+
+// Helper: Counts number of days of week in past 'days' days (including today). If isSaturday is true, counts Saturdays; otherwise non-Saturdays.
+function countDaysOfWeekInRange(days, isSaturday) {
+    const today = getPublishedPuzzleDate();
+    const startDate = new Date(today);
+    startDate.setDate(today.getDate() - days + 1);
+    let count = 0;
+    for (let d = new Date(startDate); d <= today; d.setDate(d.getDate() + 1)) {
+        if ((d.getDay() === 6) === isSaturday) {
+            count++;
+        }
+    }
+    return count;
+}
+
+// Expose helpers globally
+window.getPublishedPuzzleDate = getPublishedPuzzleDate;
+window.getLatestUnsolvedFromDate = getLatestUnsolvedFromDate;
+window.safeUrl = safeUrl;
+window.safeNavigate = safeNavigate;
+window.handleFallbackNavigation = handleFallbackNavigation;
+window.navigateToNearestUnsolved = navigateToNearestUnsolved;
+window.observeSolveAndNavigate = observeSolveAndNavigate;
+window.startAutoNavigationLoop = startAutoNavigationLoop;
+window.navigateCrossword = navigateCrossword;
+window.timeToSeconds = timeToSeconds;
+window.createPuzzleListItem = createPuzzleListItem;
+window.filterPuzzleData = filterPuzzleData;
+window.filterPuzzlesByDays = filterPuzzlesByDays;
+window.zoomChart = zoomChart;
+window.waitForTimerElement = waitForTimerElement;
+window.generateQuarters = generateQuarters;
+window.parseGameStats = parseGameStats;
+window.countDaysOfWeekInRange = countDaysOfWeekInRange;
