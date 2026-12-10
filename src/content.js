@@ -111,11 +111,13 @@
             toast(`You've solved every ${label} ever. Legend! 🏆`, 6000);
             return { done: true };
         }
-        const url = MM.puzzleUrl(target, game);
-        if (location.href.split(/[?#]/)[0] === url) {
-            toast(`This is your latest unsolved ${label}. Go get it!`, 3000);
+        // Compare by puzzle, not URL: today's puzzle is also served at the
+        // undated /crosswords/game/mini.
+        const here = MM.parsePuzzleUrl(location.href);
+        if (here && here.game === game && here.date === target) {
+            toast(`You're on your next unsolved ${label}. Go get it!`, 3000);
         } else {
-            location.href = url;
+            location.href = MM.puzzleUrl(target, game);
         }
         return { target };
     }
@@ -395,7 +397,8 @@
             nextWrap.classList.remove("hidden");
             nextGame.textContent = MM.GAMES[game].label;
             next.title = `Jump to the next older ${MM.GAMES[game].label} you haven't solved`;
-            next.onclick = () => goToUnsolved(game, MM.addDays(date, -1));
+            // Start from this puzzle: if it's still unsolved, it *is* the next one.
+            next.onclick = () => goToUnsolved(game, date);
             close.onclick = () => nextWrap.classList.add("hidden");
         }
 
