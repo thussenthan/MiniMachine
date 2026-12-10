@@ -658,6 +658,9 @@ document.addEventListener("DOMContentLoaded", () => {
             else input.value = state.settings[key] ?? "";
         }
         document.querySelector('[data-setting="reminderTime"]').disabled = !state.settings.reminder;
+        const pbOnly = document.querySelector('[data-setting="toastsPbOnly"]');
+        pbOnly.disabled = !state.settings.showToasts;
+        pbOnly.closest("label").classList.toggle("disabled", pbOnly.disabled);
     }
 
     // ------------------------------------------------------------- zoom view

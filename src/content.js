@@ -376,7 +376,7 @@
             setTimeout(() => {
                 if (!cancelled && page && page.date === date) next();
             }, 4000);
-        } else {
+        } else if (!settings.toastsPbOnly || card.pb) {
             toast(card, 7000, { label: "Next ›", onClick: next });
         }
     }
