@@ -4,9 +4,10 @@
     "version": "3.1.0",
     "description": "Syncs your NYT Mini, Midi and Crossword solve times, tracks streaks and personal bests, and finds your next unsolved puzzle.",
     "icons": {
-        "16": "assets/images/logo.png",
-        "48": "assets/images/logo.png",
-        "128": "assets/images/logo.png"
+        "16": "assets/icons/icon16.png",
+        "32": "assets/icons/icon32.png",
+        "48": "assets/icons/icon48.png",
+        "128": "assets/icons/icon128.png"
     },
     "permissions": ["storage", "tabs", "scripting", "alarms", "notifications"],
     "host_permissions": ["https://www.nytimes.com/*"],
@@ -15,6 +16,10 @@
     },
     "action": {
         "default_popup": "popup.html",
+        "default_icon": {
+            "16": "assets/icons/icon16.png",
+            "32": "assets/icons/icon32.png"
+        },
         "default_title": "MiniMachine"
     },
     "options_page": "statistics.html",
