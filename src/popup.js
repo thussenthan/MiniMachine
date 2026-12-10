@@ -15,6 +15,7 @@ document.addEventListener("DOMContentLoaded", () => {
     };
 
     let syncStatus = null;
+    let currentGame = "mini";
 
     function setImg(btn, src) {
         const img = btn.querySelector("img");
@@ -32,7 +33,7 @@ document.addEventListener("DOMContentLoaded", () => {
         setImg(quickBtn, quick ? IMG.quickBusy : IMG.quickIdle);
         setImg(fullBtn, full ? IMG.fullBusy : IMG.fullIdle);
         quickBtn.title = quick ? "Stop syncing" : "Sync recent solves";
-        fullBtn.title = full ? "Stop Super Speed sync" : "Super Speed: sync your entire Mini history";
+        fullBtn.title = full ? "Stop Super Speed sync" : "Super Speed: sync your entire history";
 
         statusEl.className = "";
         statusEl.textContent = "";
@@ -68,9 +69,14 @@ document.addEventListener("DOMContentLoaded", () => {
         return `${Math.floor(s / 86400)}d ago`;
     }
 
-    function renderData(solves, settings) {
+    function renderData(solves, settings, game) {
+        const G = MM.GAMES[game];
         const list = MM.toList(solves);
-        const today = MM.latestPuzzleDate();
+        const today = MM.latestPuzzleDate(new Date(), game);
+        document.querySelectorAll("#gameTabs button").forEach((b) =>
+            b.classList.toggle("active", b.dataset.game === game)
+        );
+        $("openUnsolved").title = `Go to your latest unsolved ${G.label}`;
         const solvedList = list.filter((r) => r.sec != null && !(settings.excludeAssisted && r.help));
         const solvedDates = list.filter((r) => MM.isSolved(r)).map((r) => r.date);
 
@@ -80,7 +86,7 @@ document.addEventListener("DOMContentLoaded", () => {
         const info = document.createElement("div");
         const label = document.createElement("div");
         label.className = "label";
-        label.textContent = `Today's Mini · ${MM.prettyDate(today)}`;
+        label.textContent = `Today's ${G.label} · ${MM.prettyDate(today)}`;
         const value = document.createElement("div");
         value.className = "value";
         const t = solves[today];
@@ -100,11 +106,11 @@ document.addEventListener("DOMContentLoaded", () => {
         todayEl.appendChild(info);
         if (!MM.isSolved(t)) {
             const play = document.createElement("a");
-            play.href = MM.miniUrl(today);
+            play.href = MM.puzzleUrl(today, game);
             play.textContent = "Play ›";
             play.addEventListener("click", (e) => {
                 e.preventDefault();
-                chrome.tabs.create({ url: MM.miniUrl(today) });
+                chrome.tabs.create({ url: MM.puzzleUrl(today, game) });
             });
             todayEl.appendChild(play);
         }
@@ -123,23 +129,23 @@ document.addEventListener("DOMContentLoaded", () => {
         const recentSolves = list.filter((r) => r.sec != null).slice(-25).reverse();
         if (!recentSolves.length) {
             const li = document.createElement("li");
-            li.textContent = "No solves yet. Click the robot to sync from NYT.";
+            li.textContent = `No ${G.label} solves yet. Click the robot to sync from NYT.`;
             recent.appendChild(li);
         }
         for (const r of recentSolves) {
             const li = document.createElement("li");
-            if (MM.isSaturday(r.date)) li.classList.add("saturday");
+            if (MM.isBigDay(r.date, game)) li.classList.add("saturday");
             const d = document.createElement("span");
             d.textContent = MM.prettyDate(r.date);
             const time = document.createElement("span");
             time.textContent = MM.formatSeconds(r.sec) + (r.star === "gold" ? " ★" : "");
             li.append(d, time);
             li.title = "Open this puzzle";
-            li.addEventListener("click", () => chrome.tabs.create({ url: MM.miniUrl(r.date) }));
+            li.addEventListener("click", () => chrome.tabs.create({ url: MM.puzzleUrl(r.date, game) }));
             recent.appendChild(li);
         }
 
-        const total = MM.totalPuzzlesSince();
+        const total = MM.totalPuzzles(game);
         $("processed").textContent = `${solvedDates.length} / ${total} solved (${(
             (100 * solvedDates.length) /
             total
@@ -147,13 +153,14 @@ document.addEventListener("DOMContentLoaded", () => {
     }
 
     async function refresh() {
-        const [solves, settings, data] = await Promise.all([
-            MM.loadSolves(),
-            MM.loadSettings(),
+        const settings = await MM.loadSettings();
+        currentGame = MM.GAMES[settings.popupGame] ? settings.popupGame : "mini";
+        const [solves, data] = await Promise.all([
+            MM.loadSolves(currentGame),
             MM.storageGet(["syncStatus", "lastSync"]),
         ]);
-        renderData(solves, settings);
-        renderSync(data.syncStatus, data.lastSync);
+        renderData(solves, settings, currentGame);
+        renderSync(data.syncStatus, data.lastSync && data.lastSync[currentGame]);
     }
 
     function isRunning(kind) {
@@ -183,14 +190,18 @@ document.addEventListener("DOMContentLoaded", () => {
     fullBtn.addEventListener("click", () => toggleSync("full"));
 
     $("openStats").addEventListener("click", () => {
-        chrome.tabs.create({ url: chrome.runtime.getURL("statistics.html") });
+        chrome.tabs.create({ url: chrome.runtime.getURL(`statistics.html?game=${currentGame}`) });
     });
+
+    document.querySelectorAll("#gameTabs button").forEach((b) =>
+        b.addEventListener("click", () => MM.saveSettings({ popupGame: b.dataset.game }))
+    );
 
     $("openUnsolved").addEventListener("click", async () => {
         statusEl.className = "";
-        statusEl.textContent = "Finding your latest unsolved Mini…";
+        statusEl.textContent = `Finding your latest unsolved ${MM.GAMES[currentGame].label}…`;
         try {
-            await MM.sendToBackground({ type: "openUnsolved" });
+            await MM.sendToBackground({ type: "openUnsolved", game: currentGame });
             window.close();
         } catch (e) {
             statusEl.className = "error";
@@ -200,7 +211,15 @@ document.addEventListener("DOMContentLoaded", () => {
 
     chrome.storage.onChanged.addListener((changes, area) => {
         if (area !== "local") return;
-        if (changes.solves || changes.settings || changes.syncStatus || changes.lastSync) refresh();
+        if (
+            changes.solves ||
+            changes.midiSolves ||
+            changes.dailySolves ||
+            changes.settings ||
+            changes.syncStatus ||
+            changes.lastSync
+        )
+            refresh();
     });
 
     refresh();

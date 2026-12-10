@@ -1,6 +1,7 @@
 // --- content.js ---
 // Runs on nytimes.com/crosswords pages. Syncs solve data through NYT's own
-// API (so it survives page redesigns), detects solves on Mini pages, and
+// API (so it survives page redesigns), detects solves on Mini, Midi and
+// Crossword pages, and
 // adds a "Next unsolved" button and optional binge-mode auto-advance.
 (() => {
     if (window.__miniMachineLoaded) return;
@@ -19,39 +20,48 @@
         await MM.storageSet({ syncStatus: { ...status, updatedAt: Date.now() } });
     }
 
-    async function quickRange() {
-        const latest = MM.latestPuzzleDate();
+    async function quickRange(game) {
+        const latest = MM.latestPuzzleDate(new Date(), game);
         const { lastSync } = await MM.storageGet("lastSync");
-        let start = MM.addDays(latest, lastSync ? -30 : -60);
-        if (lastSync && lastSync.end && lastSync.end < start) {
-            start = MM.addDays(lastSync.end, -3); // catch up on a long gap
+        const last = lastSync && lastSync[game];
+        let start = MM.addDays(latest, last ? -30 : -60);
+        if (last && last.end && last.end < start) {
+            start = MM.addDays(last.end, -3); // catch up on a long gap
         }
         return [start, latest];
     }
 
-    async function runSync(kind, { silent = false } = {}) {
+    // Syncs each enabled game in turn ("quick" = recent, "full" = everything).
+    async function runSync(kind, games) {
         if (syncAbort) return;
         syncAbort = new AbortController();
-        const [start, end] =
-            kind === "full" ? [MM.MINI_START, MM.latestPuzzleDate()] : await quickRange();
+        const settings = await MM.loadSettings();
+        games = (games || settings.syncGames || MM.GAME_IDS).filter((g) => MM.GAMES[g]);
         let lastWrite = 0;
+        const summary = [];
         try {
-            if (!silent) await writeStatus({ running: true, kind, phase: "Starting", done: 0, total: 0 });
-            const res = await MM.syncRange(start, end, {
-                signal: syncAbort.signal,
-                onProgress: (p) => {
-                    if (silent) return;
-                    const now = Date.now();
-                    if (now - lastWrite < 250 && p.done < p.total) return;
-                    lastWrite = now;
-                    writeStatus({ running: true, kind, ...p });
-                },
-            });
+            await writeStatus({ running: true, kind, phase: "Starting", done: 0, total: 0 });
+            for (const game of games) {
+                const [start, end] =
+                    kind === "full"
+                        ? [MM.GAMES[game].firstDate, MM.latestPuzzleDate(new Date(), game)]
+                        : await quickRange(game);
+                const res = await MM.syncRange(game, start, end, {
+                    signal: syncAbort.signal,
+                    onProgress: (p) => {
+                        const now = Date.now();
+                        if (now - lastWrite < 250 && p.done < p.total) return;
+                        lastWrite = now;
+                        writeStatus({ running: true, kind, ...p });
+                    },
+                });
+                summary.push(`${MM.GAMES[game].label} ${res.solved}/${res.puzzles}`);
+            }
             await writeStatus({
                 running: false,
                 kind,
                 finished: true,
-                message: `Synced ${res.puzzles} puzzles · ${res.solved} solved`,
+                message: `Synced (solved/puzzles): ${summary.join(" · ")}`,
             });
         } catch (e) {
             const cancelled = e && e.code === "cancelled";
@@ -72,32 +82,38 @@
         const settings = await MM.loadSettings();
         if (!settings.autoSync) return;
         const { lastSync, syncStatus } = await MM.storageGet(["lastSync", "syncStatus"]);
-        if (syncStatus && syncStatus.running) return;
-        if (lastSync && Date.now() - lastSync.at < 30 * 60 * 1000) return;
-        runSync("quick");
+        if (syncStatus && syncStatus.running && Date.now() - (syncStatus.updatedAt || 0) < 60000)
+            return;
+        const stale = (settings.syncGames || MM.GAME_IDS).filter((g) => {
+            const last = lastSync && lastSync[g];
+            return !last || Date.now() - last.at > 30 * 60 * 1000;
+        });
+        if (stale.length) runSync("quick", stale);
     }
 
     // -----------------------------------------------------------------------
     // Navigation to unsolved puzzles
 
-    async function goToUnsolved(from) {
-        from = from || MM.latestPuzzleDate();
-        toast("Looking for your next unsolved Mini…");
+    async function goToUnsolved(game, from) {
+        game = MM.GAMES[game] ? game : "mini";
+        const label = MM.GAMES[game].label;
+        from = from || MM.latestPuzzleDate(new Date(), game);
+        toast(`Looking for your next unsolved ${label}…`);
         let target;
         try {
-            target = await MM.findUnsolved(from);
+            target = await MM.findUnsolved(game, from);
         } catch (e) {
             // Signed out / offline: fall back to what we have stored.
-            target = MM.findUnsolvedLocal(await MM.loadSolves(), from);
+            target = MM.findUnsolvedLocal(await MM.loadSolves(game), from, game);
             if (e.code === "auth") toast("Not signed in to NYT, so using saved data.", 2500);
         }
         if (!target) {
-            toast("You've solved every Mini ever. Legend! 🏆", 6000);
+            toast(`You've solved every ${label} ever. Legend! 🏆`, 6000);
             return { done: true };
         }
-        const url = MM.miniUrl(target);
+        const url = MM.puzzleUrl(target, game);
         if (location.href.split(/[?#]/)[0] === url) {
-            toast("This is your latest unsolved Mini. Go get it!", 3000);
+            toast(`This is your latest unsolved ${label}. Go get it!`, 3000);
         } else {
             location.href = url;
         }
@@ -146,7 +162,7 @@
             </style>
             <div class="wrap">
                 <div class="toasts"></div>
-                <button class="next hidden" title="Jump to the next older Mini you haven't solved">
+                <button class="next hidden">
                     <img alt="" src="${chrome.runtime.getURL("assets/images/logo.png")}">
                     <span>Next unsolved ›</span>
                     <span class="close" title="Hide">×</span>
@@ -187,7 +203,7 @@
     // -----------------------------------------------------------------------
     // Mini page: record the solve the moment it happens
 
-    let page = null; // { date, observer, solvedAtLoad, handled }
+    let page = null; // { game, date, observer, solvedAtLoad, handled }
 
     function visible(el) {
         return !!(el && el.getClientRects().length);
@@ -195,6 +211,8 @@
 
     // NYT has changed its congrats UI several times; look for any of them.
     const CONGRATS_SELECTORS = [
+        ".xwd__congrats-modal",
+        '[class*="congrats-modal--message"]',
         '[class*="congrats" i]',
         '[data-testid*="congrats" i]',
         '[class*="victory" i]',
@@ -220,36 +238,36 @@
         const fromModal = m ? MM.parseTime(m[1]) : null;
         if (fromModal) return fromModal;
         const timer = document.querySelector(
-            '.timer-count, [class*="timer" i] [class*="count" i], [aria-label*="timer" i]'
+            'button[aria-label^="Timer"] .timer-count, .timer-count, [class*="timer" i] [class*="count" i]'
         );
         return timer ? MM.parseTime(timer.textContent) : null;
     }
 
-    async function recordSolve(date, modal) {
+    async function recordSolve(game, date, modal) {
         // NYT saves the solve a moment after the modal appears; poll briefly.
         for (let attempt = 0; attempt < 5; attempt++) {
             await new Promise((r) => setTimeout(r, attempt ? 2000 : 1200));
             try {
-                await MM.syncRange(date, date);
-                const solves = await MM.loadSolves();
+                await MM.syncRange(game, date, date);
+                const solves = await MM.loadSolves(game);
                 if (MM.isSolved(solves[date])) return solves[date].sec;
             } catch (e) {
                 if (e.code === "auth" || e.code === "cancelled") break;
             }
         }
         const sec = timeFromPage(modal);
-        if (sec) await MM.mergeSolves({ [date]: { sec, src: "page" } });
+        if (sec) await MM.mergeSolves(game, { [date]: { sec, src: "page" } });
         return sec;
     }
 
     async function onSolved(modal) {
         if (!page || page.handled) return;
         page.handled = true;
-        const date = page.date;
-        const sec = await recordSolve(date, modal);
+        const { game, date } = page;
+        const sec = await recordSolve(game, date, modal);
         const settings = await MM.loadSettings();
         const msg = sec
-            ? `Saved: ${MM.prettyDate(date)} in ${MM.formatSeconds(sec)}`
+            ? `Saved: ${MM.GAMES[game].label} ${MM.prettyDate(date)} in ${MM.formatSeconds(sec)}`
             : "Solved! (Couldn't read the time; it'll sync later.)";
         if (settings.autoAdvance && !page.solvedAtLoad) {
             let cancelled = false;
@@ -258,28 +276,31 @@
                 onClick: () => (cancelled = true),
             });
             setTimeout(() => {
-                if (!cancelled && page && page.date === date) goToUnsolved(MM.addDays(date, -1));
+                if (!cancelled && page && page.date === date)
+                    goToUnsolved(game, MM.addDays(date, -1));
             }, 4000);
         } else {
             toast(msg, 6000, {
                 label: "Next ›",
-                onClick: () => goToUnsolved(MM.addDays(date, -1)),
+                onClick: () => goToUnsolved(game, MM.addDays(date, -1)),
             });
         }
     }
 
     async function initMiniPage() {
         teardownMiniPage();
-        const date = MM.dateFromMiniUrl(location.href);
-        if (!date || date < MM.MINI_START) return;
-        page = { date, observer: null, solvedAtLoad: false, handled: false };
+        const parsed = MM.parsePuzzleUrl(location.href);
+        if (!parsed || parsed.date < MM.GAMES[parsed.game].firstDate) return;
+        const { game, date } = parsed;
+        page = { game, date, observer: null, solvedAtLoad: false, handled: false };
         const current = page;
 
         const settings = await MM.loadSettings();
         if (settings.showNextButton) {
             const { next, close } = getUI();
             next.classList.remove("hidden");
-            next.onclick = () => goToUnsolved(MM.addDays(date, -1));
+            next.title = `Jump to the next older ${MM.GAMES[game].label} you haven't solved`;
+            next.onclick = () => goToUnsolved(game, MM.addDays(date, -1));
             close.onclick = (e) => {
                 e.stopPropagation();
                 next.classList.add("hidden");
@@ -289,12 +310,12 @@
         // Was it already solved when we arrived? (Don't auto-advance away
         // from a puzzle someone is just reviewing.)
         try {
-            await MM.syncRange(date, date);
+            await MM.syncRange(game, date, date);
         } catch (e) {
             /* signed out or offline; detection below still works */
         }
         if (page !== current) return;
-        const solves = await MM.loadSolves();
+        const solves = await MM.loadSolves(game);
         current.solvedAtLoad = MM.isSolved(solves[date]);
         if (current.solvedAtLoad && findCongrats()) current.handled = true;
 
@@ -349,7 +370,7 @@
                 sendResponse({ ok: true });
                 return false;
             case "goToUnsolved":
-                goToUnsolved(msg.from).then(sendResponse, (e) =>
+                goToUnsolved(msg.game, msg.from).then(sendResponse, (e) =>
                     sendResponse({ error: e.message })
                 );
                 return true;

@@ -62,6 +62,31 @@
                 height: 24px;
                 fill: currentColor;
             }
+            .tabs {
+                display: grid;
+                grid-template-columns: repeat(3, 1fr);
+                gap: 4px;
+                margin-bottom: 10px;
+                background: var(--card-bg);
+                border: 1px solid var(--border-color);
+                border-radius: 8px;
+                padding: 3px;
+            }
+            .tabs button {
+                border: none;
+                padding: 6px 0;
+                margin: 0;
+                font-size: 13px;
+                background: transparent;
+                border-radius: 6px;
+            }
+            .tabs button:hover:not(.active) {
+                background: var(--border-color);
+            }
+            .tabs button.active {
+                background: var(--accent-color);
+                color: #fff;
+            }
             #status {
                 font-size: 12px;
                 color: var(--muted);
@@ -162,17 +187,23 @@
                     <path d="M5 21q-.825 0-1.412-.587T3 19V5q0-.825.588-1.412T5 3h14q.825 0 1.413.588T21 5v14q0 .825-.587 1.413T19 21zm2-4h2v-7H7zm4 0h2V7h-2zm4 0h2v-4h-2z" />
                 </svg>
             </button>
-            <button id="openUnsolved" title="Go to your latest unsolved Mini">
+            <button id="openUnsolved" title="Go to your latest unsolved puzzle">
                 <svg viewBox="0 0 24 24" aria-hidden="true">
                     <path d="M3 3h8v8H3zm2 2v4h4V5zm8-2h8v8h-8zm2 2v4h4V5zM3 13h8v8H3zm2 2v4h4v-4zm8-2h8v8h-8z" />
                 </svg>
             </button>
-            <button id="fullSync" class="icon-btn" title="Super Speed: sync your entire Mini history">
+            <button id="fullSync" class="icon-btn" title="Super Speed: sync your entire history">
                 <img src="assets/images/sonic.png" alt="Super Speed" />
             </button>
         </div>
 
         <div id="status"></div>
+
+        <div class="tabs" id="gameTabs" role="tablist">
+            <button data-game="mini" role="tab">Mini</button>
+            <button data-game="midi" role="tab">Midi</button>
+            <button data-game="daily" role="tab">Crossword</button>
+        </div>
 
         <div class="today" id="today"></div>
 

@@ -36,6 +36,33 @@ test("latestPuzzleDate follows NYT release times", () => {
     assert.equal(MM.latestPuzzleDate(new Date("2025-07-08T02:00:00Z")), "2025-07-08");
 });
 
+test("daily Crossword and Midi release schedules", () => {
+    // Sunday 18:00 ET: the daily's Monday puzzle is out, the Mini's isn't.
+    const sunEvening = new Date("2025-12-14T23:30:00Z"); // Sun 18:30 EST
+    assert.equal(MM.latestPuzzleDate(sunEvening, "daily"), "2025-12-15");
+    assert.equal(MM.latestPuzzleDate(sunEvening, "mini"), "2025-12-14");
+    // Saturday 18:00 ET: Sunday's puzzle for every game.
+    const satEvening = new Date("2025-12-13T23:30:00Z");
+    for (const g of ["mini", "midi", "daily"]) assert.equal(MM.latestPuzzleDate(satEvening, g), "2025-12-14");
+    assert.equal(MM.totalPuzzles("midi", new Date("2026-03-01T15:00:00Z")), 5);
+    assert.ok(MM.totalPuzzles("daily") > 12000);
+    assert.ok(MM.isBigDay("2025-12-14", "daily")); // Sunday
+    assert.ok(MM.isBigDay("2025-12-13", "mini")); // Saturday
+});
+
+test("parsePuzzleUrl / puzzleUrl", () => {
+    assert.deepEqual(MM.parsePuzzleUrl("https://www.nytimes.com/crosswords/game/midi/2026/02/25"), {
+        game: "midi",
+        date: "2026-02-25",
+    });
+    assert.deepEqual(MM.parsePuzzleUrl("https://www.nytimes.com/crosswords/game/daily/2000/01/01?x=1"), {
+        game: "daily",
+        date: "2000-01-01",
+    });
+    assert.equal(MM.parsePuzzleUrl("https://www.nytimes.com/crosswords/game/spelling-bee"), null);
+    assert.equal(MM.puzzleUrl("2000-01-01", "daily"), "https://www.nytimes.com/crosswords/game/daily/2000/01/01");
+});
+
 test("dateFromMiniUrl", () => {
     assert.equal(
         MM.dateFromMiniUrl("https://www.nytimes.com/crosswords/game/mini/2024/05/01"),
@@ -83,6 +110,20 @@ test("migrates v1 (m:ss strings) and v2 (Sonic raw seconds) data", () => {
     assert.equal(solves["2014-08-24"].sec, null);
 });
 
+test("migrates the 2.1 multi-game branch format", () => {
+    const data = {
+        puzzles: [{ date: "6/1/2025", time: "0:47", star: "gold", usedAid: false, solvedOn: "2025-06-01" }],
+        midiPuzzles: [{ date: "2/25/2026", time: "1:30", star: "blue", usedAid: true }],
+        dailyPuzzles: [{ date: "1/1/2000", time: "1:02:03" }],
+    };
+    assert.equal(MM.migrate(data, "mini")["2025-06-01"].star, "gold");
+    assert.equal(MM.migrate(data, "mini")["2025-06-01"].on, "2025-06-01");
+    assert.equal(MM.migrate(data, "midi")["2026-02-25"].help, true);
+    assert.equal(MM.migrate(data, "daily")["2000-01-01"].sec, 3723);
+    // a 3.0 store keeps working
+    assert.equal(MM.migrate({ solves: { "2020-01-02": { sec: 30, src: "api" } } }, "mini")["2020-01-02"].sec, 30);
+});
+
 test("merge rules", () => {
     const api = { sec: 40, src: "api", id: 1, star: "gold" };
     // unsolved reading never wipes a known time
@@ -107,15 +148,19 @@ test("CSV round trip and legacy CSV import", () => {
         "2020-01-02": MM.cleanEntry({ sec: 30, src: "api", star: "gold", id: 7 }),
         "2020-01-03": MM.cleanEntry({ sec: null, src: "api", pct: 50 }),
     };
-    const csv = MM.toCSV(solves);
+    const daily = { "1999-05-05": MM.cleanEntry({ sec: 900, src: "api" }) };
+    const csv = MM.toCSV({ mini: solves, midi: {}, daily });
     const back = MM.fromCSV(csv);
-    assert.equal(back.updates["2020-01-02"].sec, 30);
-    assert.equal(back.updates["2020-01-02"].star, "gold");
-    assert.equal(back.updates["2020-01-03"].sec, null);
+    assert.equal(back.updates.mini["2020-01-02"].sec, 30);
+    assert.equal(back.updates.mini["2020-01-02"].star, "gold");
+    assert.equal(back.updates.mini["2020-01-03"].sec, null);
+    assert.equal(back.updates.daily["1999-05-05"].sec, 900);
 
     const legacy = MM.fromCSV("Date,Time\n1/2/2020,0:31\n1/3/2020,null\r\n\n");
-    assert.equal(legacy.updates["2020-01-02"].sec, 31);
-    assert.equal(legacy.updates["2020-01-03"].sec, null);
+    assert.equal(legacy.updates.mini["2020-01-02"].sec, 31);
+    assert.equal(legacy.updates.mini["2020-01-03"].sec, null);
+    // no Game column: goes to the game you're importing into
+    assert.equal(MM.fromCSV("Date,Time\n1/2/2020,0:31", "midi").updates.midi["2020-01-02"].sec, 31);
 
     assert.throws(() => MM.fromCSV("foo,bar\n1,2"), /Date/);
     const quoted = MM.parseCSVRows('a,"b ""q"", c"\n1,2');
@@ -124,9 +169,10 @@ test("CSV round trip and legacy CSV import", () => {
 
 test("JSON backup round trip", () => {
     const solves = { "2020-01-02": MM.cleanEntry({ sec: 30, src: "api" }) };
-    const back = MM.fromJSON(MM.toJSON(solves, { autoSync: false }));
-    assert.equal(back.updates["2020-01-02"].sec, 30);
-    assert.equal(back.updates["2020-01-02"].src, "api");
+    const back = MM.fromJSON(MM.toJSON({ mini: solves, midi: solves, daily: {} }, { autoSync: false }));
+    assert.equal(back.updates.mini["2020-01-02"].sec, 30);
+    assert.equal(back.updates.mini["2020-01-02"].src, "api");
+    assert.equal(back.updates.midi["2020-01-02"].sec, 30);
     assert.equal(back.settings.autoSync, false);
 });
 
@@ -163,6 +209,9 @@ test("possibleInLastDays counts Saturdays correctly", () => {
     // Never before the first Mini.
     assert.equal(MM.possibleInLastDays(Infinity, "2014-08-23", null), 3);
     assert.equal(MM.possibleInLastDays(Infinity, "2014-08-23", true), 1);
+    // per weekday, and for other games' start dates
+    assert.equal(MM.possibleInLastDays(14, "2025-01-11", 0), 2); // Sundays
+    assert.equal(MM.possibleInLastDays(Infinity, "2026-03-01", null, "2026-02-25"), 5);
 });
 
 test("histogram bins cover every value", () => {
@@ -213,7 +262,7 @@ test("NYT client: archive windows, split on cap, states batching, auth error", a
         return { ok: false, status: 404, text: async () => "", headers: new Map() };
     };
     const json = (body) => ({ ok: true, status: 200, json: async () => body, headers: new Map() });
-    const client = MM.createClient({ fetchImpl });
+    const client = MM.createClient({ fetchImpl, game: "mini" });
     const puzzles = await client.archive("2020-01-01", "2020-03-15");
     assert.equal(puzzles.length, 75);
     assert.equal(puzzles.find((p) => p.date === "2020-01-05").id, 1004);
@@ -238,6 +287,28 @@ test("NYT client: archive windows, split on cap, states batching, auth error", a
     assert.deepEqual(await futureClient.archive("2030-01-01", "2030-01-05"), []);
 });
 
+test("NYT client uses each game's API key", async () => {
+    const seen = [];
+    const fetchImpl = async (url) => {
+        seen.push(url);
+        return {
+            ok: true,
+            status: 200,
+            headers: new Map(),
+            json: async () =>
+                url.includes("/latests")
+                    ? { states: [{ game: "crossword_mini", puzzle_id: "5", game_data: { firstSolve: 1, playTimeSeconds: 9 } }] }
+                    : [],
+        };
+    };
+    const daily = MM.createClient({ fetchImpl, game: "daily" });
+    await daily.archive("2000-01-01", "2000-01-02");
+    const states = await daily.states([5]);
+    assert.ok(seen[0].includes("/archive/crossword_daily/2000-01-01/2000-01-02"));
+    assert.ok(seen[1].includes("/state/crossword_daily/latests?puzzle_ids=5"));
+    assert.equal(states.size, 0); // a state for another game is ignored
+});
+
 test("parseGameData", () => {
     assert.deepEqual(MM.parseGameData({ firstSolve: 1700000000, playTimeSeconds: 45, star: "blue", firstSolveUsedAid: true }), {
         sec: 45,
@@ -245,8 +316,12 @@ test("parseGameData", () => {
         star: "blue",
         help: true,
         at: 1700000000,
+        on: null,
         solved: true,
     });
+    // NYT's rule: firstSolve set *and* a first-solve date
+    assert.equal(MM.parseGameData({ firstSolve: 1, firstSolveDate: null, playTimeSeconds: 5 }).solved, false);
+    assert.equal(MM.parseGameData({ firstSolve: 1, firstSolveDate: "2025-06-01", playTimeSeconds: 5 }).on, "2025-06-01");
     const unsolved = MM.parseGameData({ completionFraction: 0.4, playTimeSeconds: 80 });
     assert.equal(unsolved.sec, null);
     assert.equal(unsolved.pct, 40);

@@ -23,25 +23,26 @@ function serialized(fn) {
     return run;
 }
 
-function mergeSolves(updates, syncedRange) {
+function mergeSolves(game, updates, syncedRange) {
+    game = MM.STORAGE_KEYS[game] ? game : "mini";
+    const key = MM.STORAGE_KEYS[game];
     return serialized(async () => {
-        const solves = await MM.loadSolves();
+        const solves = await MM.loadSolves(game);
         const res = MM.mergeAll(solves, updates || {});
-        const patch = { solves: res.solves };
-        if (syncedRange) {
+        const patch = { [key]: res.solves };
+        // Single-puzzle refreshes (opening a puzzle page) don't count as a sync.
+        if (syncedRange && syncedRange[0] !== syncedRange[1]) {
             const { lastSync } = await MM.storageGet("lastSync");
-            const prev = lastSync || {};
+            const all = lastSync && typeof lastSync === "object" ? lastSync : {};
+            const prev = all[game] || {};
             patch.lastSync = {
-                at: Date.now(),
-                start:
-                    prev.start && prev.start < syncedRange[0]
-                        ? prev.start
-                        : syncedRange[0],
-                end:
-                    prev.end && prev.end > syncedRange[1]
-                        ? prev.end
-                        : syncedRange[1],
-                full: prev.full || syncedRange[0] <= MM.MINI_START,
+                ...all,
+                [game]: {
+                    at: Date.now(),
+                    start: prev.start && prev.start < syncedRange[0] ? prev.start : syncedRange[0],
+                    end: prev.end && prev.end > syncedRange[1] ? prev.end : syncedRange[1],
+                    full: prev.full || syncedRange[0] <= MM.game(game).firstDate,
+                },
             };
         }
         await MM.storageSet(patch);
@@ -49,9 +50,12 @@ function mergeSolves(updates, syncedRange) {
     });
 }
 
-function replaceSolves(solves) {
+// Replace stored data; byGame holds the games to overwrite ({} clears them).
+function replaceSolves(byGame) {
     return serialized(async () => {
-        await MM.storageSet({ solves, schema: MM.SCHEMA, lastSync: null });
+        const patch = { schema: MM.SCHEMA, lastSync: null };
+        for (const g of MM.GAME_IDS) patch[MM.STORAGE_KEYS[g]] = (byGame && byGame[g]) || {};
+        await MM.storageSet(patch);
         return { ok: true };
     });
 }
@@ -170,27 +174,28 @@ async function finishSync() {
     if (syncTab && syncTab.owned) chrome.tabs.remove(syncTab.id).catch(() => {});
 }
 
-async function openUnsolved(from) {
+async function openUnsolved(game, from) {
+    game = MM.STORAGE_KEYS[game] ? game : "mini";
     const [active] = await chrome.tabs.query({ active: true, currentWindow: true });
     let tabId;
     if (active && active.url && active.url.startsWith("https://www.nytimes.com/")) {
         tabId = active.id;
     } else {
         const tab = await chrome.tabs.create({
-            url: "https://www.nytimes.com/crosswords/game/mini",
+            url: `https://www.nytimes.com/crosswords/game/${MM.game(game).path}`,
             active: true,
         });
         await waitForTabComplete(tab.id);
         tabId = tab.id;
     }
-    return messageTab(tabId, { action: "goToUnsolved", from });
+    return messageTab(tabId, { action: "goToUnsolved", game, from });
 }
 
 // ---------------------------------------------------------------------------
 // Badge & reminders
 
 async function updateBadge() {
-    const [settings, solves] = await Promise.all([MM.loadSettings(), MM.loadSolves()]);
+    const [settings, solves] = await Promise.all([MM.loadSettings(), MM.loadSolves("mini")]);
     const today = MM.latestPuzzleDate();
     const solvedDates = Object.keys(solves).filter((d) => MM.isSolved(solves[d]));
     const { current, solvedToday } = MM.streaks(solvedDates, today);
@@ -229,7 +234,7 @@ async function scheduleAlarms() {
 }
 
 async function remind() {
-    const solves = await MM.loadSolves();
+    const solves = await MM.loadSolves("mini");
     const today = MM.easternParts().iso;
     if (MM.isSolved(solves[today])) return;
     const solvedDates = Object.keys(solves).filter((d) => MM.isSolved(solves[d]));
@@ -259,6 +264,7 @@ chrome.alarms.onAlarm.addListener((alarm) => {
 chrome.storage.onChanged.addListener((changes, area) => {
     if (area !== "local") return;
     if (changes.solves) updateBadge();
+    if (changes.schema) updateBadge();
     if (changes.settings) {
         const o = changes.settings.oldValue || {};
         const n = changes.settings.newValue || {};
@@ -268,7 +274,7 @@ chrome.storage.onChanged.addListener((changes, area) => {
 });
 
 chrome.runtime.onInstalled.addListener(async () => {
-    await MM.loadSolves(); // migrates v1/v2 data on upgrade
+    await MM.migrateStorage(); // moves data from older versions
     await chrome.storage.local.set({ syncStatus: null });
     await scheduleAlarms();
     updateBadge();
@@ -283,12 +289,12 @@ chrome.runtime.onStartup.addListener(() => {
 // Messages
 
 const handlers = {
-    mergeSolves: (msg) => mergeSolves(msg.updates, msg.syncedRange),
-    replaceSolves: (msg) => replaceSolves(msg.solves || {}),
+    mergeSolves: (msg) => mergeSolves(msg.game, msg.updates, msg.syncedRange),
+    replaceSolves: (msg) => replaceSolves(msg.games || {}),
     startSync: (msg) => startSync(msg.kind === "full" ? "full" : "quick"),
     cancelSync: () => cancelSync(),
     syncFinished: () => finishSync().then(() => ({ ok: true })),
-    openUnsolved: (msg) => openUnsolved(msg.from),
+    openUnsolved: (msg) => openUnsolved(msg.game, msg.from),
 };
 
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {

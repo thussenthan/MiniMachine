@@ -1,8 +1,8 @@
 {
     "manifest_version": 3,
     "name": "MiniMachine",
-    "version": "3.0.0",
-    "description": "Syncs your NYT Mini crossword solve times, tracks streaks and personal bests, and finds your next unsolved puzzle.",
+    "version": "3.1.0",
+    "description": "Syncs your NYT Mini, Midi and Crossword solve times, tracks streaks and personal bests, and finds your next unsolved puzzle.",
     "icons": {
         "16": "assets/images/logo.png",
         "48": "assets/images/logo.png",

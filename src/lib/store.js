@@ -3,72 +3,92 @@
 // import/export. The pure functions work anywhere (and are unit tested);
 // the chrome.storage wrappers need an extension context.
 //
-// chrome.storage.local layout (schema 3):
-//   solves:   { "YYYY-MM-DD": Entry }
+// chrome.storage.local layout (schema 4):
+//   solves, midiSolves, dailySolves:  { "YYYY-MM-DD": Entry }  (one per game)
 //   settings: { ...DEFAULT_SETTINGS }
-//   syncStatus, lastSync: sync bookkeeping
+//   lastSync: { mini: {at,start,end,full}, midi: {...}, daily: {...} }
+//   syncStatus: progress of the running sync
 //
 // Entry: {
-//   sec:  number | null   solve time in seconds (null = not solved)
+//   sec:  number | null   solve time in seconds (null = not solved / unknown)
 //   id:   number | null   NYT puzzle id
-//   pct:  number | null   percent filled (0-100) for unsolved attempts
+//   pct:  number | null   percent filled (100 = solved)
 //   star: "gold" | "blue" | null
 //   help: boolean         check/reveal used on the first solve
 //   at:   number | null   first-solve unix timestamp (seconds)
+//   on:   string | null   first-solve date "YYYY-MM-DD"
 //   src:  "api" | "page" | "import"
 // }
 (function (root) {
     const MM = (root.MM = root.MM || {});
-    const SCHEMA = 3;
+    const SCHEMA = 4;
+
+    const STORAGE_KEYS = { mini: "solves", midi: "midiSolves", daily: "dailySolves" };
+    // Keys used by MiniMachine 1.x/2.x (Mini) and the 2.1 multi-game branch.
+    const LEGACY_KEYS = { mini: "puzzles", midi: "midiPuzzles", daily: "dailyPuzzles" };
 
     const DEFAULT_SETTINGS = {
         autoSync: true, // quick sync whenever a crossword page opens
-        showNextButton: true, // floating "Next unsolved" button on Mini pages
+        syncGames: ["mini", "midi", "daily"], // games the sync buttons pull
+        showNextButton: true, // floating "Next unsolved" button on puzzle pages
         autoAdvance: false, // binge mode: jump to next unsolved after a solve
         excludeAssisted: false, // leave check/reveal solves out of stats
         badge: true, // show ✓ on the toolbar icon once today's Mini is solved
         reminder: false, // daily notification if today's Mini isn't solved
         reminderTime: "20:00",
+        popupGame: "mini",
     };
+
+    const gameId = (g) => (STORAGE_KEYS[g] ? g : "mini");
 
     function cleanEntry(e) {
         if (!e || typeof e !== "object") return null;
         const sec = MM.parseTime(e.sec);
-        const out = {
+        return {
             sec,
-            id: Number.isFinite(+e.id) && e.id !== null && e.id !== "" ? +e.id : null,
+            id: e.id != null && e.id !== "" && Number.isFinite(+e.id) ? +e.id : null,
             pct:
                 sec != null
                     ? 100
-                    : Number.isFinite(+e.pct) && e.pct !== null
+                    : e.pct != null && e.pct !== "" && Number.isFinite(+e.pct)
                     ? Math.max(0, Math.min(100, Math.round(+e.pct)))
                     : null,
             star: e.star === "gold" || e.star === "blue" ? e.star : null,
             help: e.help === true || e.help === "true" || e.help === "yes",
             at: Number.isFinite(+e.at) && +e.at > 0 ? +e.at : null,
+            on: MM.normalizeDate(e.on),
             src: ["api", "page", "import"].includes(e.src) ? e.src : "import",
         };
-        return out;
     }
 
-    // Converts any historical storage shape into { date: Entry }.
-    //  v1/v2: puzzles: [{ date: "M/D/YYYY", time: "m:ss" | number | null }]
-    //  (v2's SonicScraper stored raw seconds, with 0 meaning unsolved)
-    function migrate(data) {
+    // Converts one game's historical storage into { date: Entry }.
+    //  1.x/2.0: puzzles: [{ date: "M/D/YYYY", time: "m:ss" | number | null }]
+    //           (2.0's SonicScraper stored raw seconds, with 0 = unsolved)
+    //  2.1:     + star, usedAid, solvedOn; Midi/Crossword in their own keys
+    //  3.0:     solves: { "YYYY-MM-DD": Entry } (Mini only)
+    function migrate(data, g = "mini") {
+        g = gameId(g);
         const solves = {};
-        if (data && data.solves && typeof data.solves === "object") {
-            for (const [date, e] of Object.entries(data.solves)) {
+        const current = data && data[STORAGE_KEYS[g]];
+        if (current && typeof current === "object" && !Array.isArray(current)) {
+            for (const [date, e] of Object.entries(current)) {
                 const iso = MM.normalizeDate(date);
                 const c = cleanEntry(e);
                 if (iso && c) solves[iso] = c;
             }
         }
-        if (data && Array.isArray(data.puzzles)) {
-            for (const p of data.puzzles) {
+        const legacy = data && data[LEGACY_KEYS[g]];
+        if (Array.isArray(legacy)) {
+            for (const p of legacy) {
                 const iso = MM.normalizeDate(p && p.date);
                 if (!iso) continue;
-                const sec = MM.parseTime(p.time);
-                const incoming = cleanEntry({ sec, src: "import" });
+                const incoming = cleanEntry({
+                    sec: MM.parseTime(p.time),
+                    star: p.star,
+                    help: p.usedAid === true,
+                    on: p.solvedOn,
+                    src: "import",
+                });
                 solves[iso] = mergeEntry(solves[iso], incoming);
             }
         }
@@ -81,20 +101,13 @@
     function mergeEntry(existing, incoming) {
         if (!incoming) return existing || null;
         if (!existing) return incoming;
-        if (incoming.sec == null && existing.sec != null) {
-            return {
-                ...existing,
-                id: existing.id ?? incoming.id,
-            };
+        if (!isSolved(incoming) && isSolved(existing)) {
+            return { ...existing, id: existing.id ?? incoming.id };
         }
-        if (incoming.src === "import" && existing.src !== "import" && existing.sec != null) {
+        if (incoming.src === "import" && existing.src !== "import" && isSolved(existing)) {
             return existing; // never let an import override verified data
         }
-        if (
-            incoming.src === "page" &&
-            existing.src === "api" &&
-            existing.sec != null
-        ) {
+        if (incoming.src === "page" && existing.src === "api" && existing.sec != null) {
             return existing; // API time is exact; page scrape is a fallback
         }
         return {
@@ -102,13 +115,14 @@
             id: incoming.id ?? existing.id,
             star: incoming.star ?? existing.star,
             at: incoming.at ?? existing.at,
+            on: incoming.on ?? existing.on,
         };
     }
 
     function mergeAll(solves, updates) {
         const out = { ...solves };
         let changed = 0;
-        for (const [date, e] of Object.entries(updates)) {
+        for (const [date, e] of Object.entries(updates || {})) {
             const iso = MM.normalizeDate(date);
             const c = cleanEntry(e);
             if (!iso || !c) continue;
@@ -127,8 +141,9 @@
     }
 
     // Newest unsolved date on or before `from`, from local data only.
-    function findUnsolvedLocal(solves, from) {
-        for (let d = from; d >= MM.MINI_START; d = MM.addDays(d, -1)) {
+    function findUnsolvedLocal(solves, from, g = "mini") {
+        const first = MM.game(g).firstDate;
+        for (let d = from; d >= first; d = MM.addDays(d, -1)) {
             if (!isSolved(solves[d])) return d;
         }
         return null;
@@ -136,7 +151,7 @@
 
     // Flatten to a sorted list of { date, ...Entry }.
     function toList(solves, { solvedOnly = false } = {}) {
-        return Object.entries(solves)
+        return Object.entries(solves || {})
             .map(([date, e]) => ({ date, ...e }))
             .filter((r) => !solvedOnly || r.sec != null)
             .sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
@@ -145,12 +160,14 @@
     // --- CSV ---------------------------------------------------------------
 
     const CSV_COLUMNS = [
+        "Game",
         "Date",
         "Weekday",
         "Time",
         "Seconds",
         "Star",
         "Assisted",
+        "SolvedOn",
         "PuzzleId",
         "Source",
     ];
@@ -160,23 +177,28 @@
         return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
     }
 
-    function toCSV(solves) {
+    // byGame: { mini: solves, midi: solves, daily: solves }
+    function toCSV(byGame) {
         const lines = [CSV_COLUMNS.join(",")];
-        for (const r of toList(solves)) {
-            lines.push(
-                [
-                    r.date,
-                    MM.WEEKDAYS_LONG[MM.weekday(r.date)],
-                    r.sec != null ? MM.formatSeconds(r.sec) : "",
-                    r.sec ?? "",
-                    r.star ?? "",
-                    r.help ? "yes" : "",
-                    r.id ?? "",
-                    r.src,
-                ]
-                    .map(csvCell)
-                    .join(",")
-            );
+        for (const g of MM.GAME_IDS) {
+            for (const r of toList(byGame[g])) {
+                lines.push(
+                    [
+                        MM.GAMES[g].label,
+                        r.date,
+                        MM.WEEKDAYS_LONG[MM.weekday(r.date)],
+                        r.sec != null ? MM.formatSeconds(r.sec) : "",
+                        r.sec ?? "",
+                        r.star ?? "",
+                        r.help ? "yes" : "",
+                        r.on ?? "",
+                        r.id ?? "",
+                        r.src,
+                    ]
+                        .map(csvCell)
+                        .join(",")
+                );
+            }
         }
         return lines.join("\n") + "\n";
     }
@@ -215,9 +237,20 @@
         return rows.filter((r) => r.some((c) => c.trim() !== ""));
     }
 
-    // Accepts this extension's export (old "Date,Time" or the new columns)
-    // and most hand-made sheets with a date column and a time column.
-    function fromCSV(text) {
+    function gameFromLabel(s, fallback) {
+        const v = String(s || "").trim().toLowerCase();
+        if (!v) return fallback;
+        if (v.includes("midi")) return "midi";
+        if (v.includes("mini")) return "mini";
+        if (v.includes("daily") || v.includes("crossword")) return "daily";
+        return fallback;
+    }
+
+    // Accepts this extension's exports (old "Date,Time", 2.1's columns, and
+    // the current multi-game format) and most hand-made sheets with a date
+    // column and a time column. Rows without a Game column go to defaultGame.
+    // Returns { updates: { mini: {...}, midi: {...}, daily: {...} }, skipped }.
+    function fromCSV(text, defaultGame = "mini") {
         const rows = parseCSVRows(text);
         if (!rows.length) throw new Error("The file is empty.");
         const header = rows[0].map((h) => h.trim().toLowerCase());
@@ -230,10 +263,12 @@
                 'Expected a header row with a "Date" column and a "Time" or "Seconds" column.'
             );
         }
+        const iGame = col("game", "puzzle", "type");
         const iStar = col("star");
-        const iHelp = col("assisted", "help", "used_help");
+        const iHelp = col("assisted", "help", "used_help", "usedaid", "used aid");
+        const iOn = col("solvedon", "solved on", "solved_on", "first_solve_date");
         const iId = col("puzzleid", "puzzle_id", "id");
-        const updates = {};
+        const updates = { mini: {}, midi: {}, daily: {} };
         let skipped = 0;
         for (const r of rows.slice(1)) {
             const date = MM.normalizeDate(r[iDate]);
@@ -241,17 +276,17 @@
                 skipped++;
                 continue;
             }
+            const g = iGame >= 0 ? gameFromLabel(r[iGame], defaultGame) : defaultGame;
             const sec =
                 (iSec >= 0 ? MM.parseTime(r[iSec]) : null) ??
                 (iTime >= 0 ? MM.parseTime(r[iTime]) : null);
-            updates[date] = {
+            updates[g][date] = {
                 sec,
                 star: iStar >= 0 ? (r[iStar] || "").trim().toLowerCase() : null,
                 help:
                     iHelp >= 0 &&
-                    ["yes", "true", "1", "y"].includes(
-                        (r[iHelp] || "").trim().toLowerCase()
-                    ),
+                    ["yes", "true", "1", "y"].includes((r[iHelp] || "").trim().toLowerCase()),
+                on: iOn >= 0 ? r[iOn] : null,
                 id: iId >= 0 && r[iId] ? r[iId] : null,
                 src: "import",
             };
@@ -259,14 +294,14 @@
         return { updates, skipped };
     }
 
-    function toJSON(solves, settings) {
+    function toJSON(byGame, settings) {
         return JSON.stringify(
             {
                 app: "MiniMachine",
                 schema: SCHEMA,
                 exportedAt: new Date().toISOString(),
                 settings,
-                solves,
+                games: byGame,
             },
             null,
             2
@@ -275,9 +310,16 @@
 
     function fromJSON(text) {
         const data = JSON.parse(text);
-        const solves = migrate(data);
-        // Respect the original source of a MiniMachine backup.
-        return { updates: solves, settings: data.settings || null };
+        const updates = {};
+        if (data.games) {
+            for (const g of MM.GAME_IDS) {
+                updates[g] = migrate({ [STORAGE_KEYS[g]]: data.games[g] || {} }, g);
+            }
+        } else {
+            // 3.0 backups held Mini solves under "solves"
+            for (const g of MM.GAME_IDS) updates[g] = migrate(data, g);
+        }
+        return { updates, settings: data.settings || null };
     }
 
     // --- chrome.storage wrappers ---------------------------------------------
@@ -289,14 +331,43 @@
         return new Promise((resolve) => chrome.storage.local.set(obj, resolve));
     }
 
-    async function loadSolves() {
-        const data = await storageGet(["solves", "puzzles", "schema"]);
-        if (data.schema === SCHEMA && data.solves) return data.solves;
-        const solves = migrate(data);
-        await storageSet({ solves, schema: SCHEMA });
-        chrome.storage.local.remove(["puzzles", "mode", "autoNavActive",
-            "sonicPhase", "archiveYear", "archiveMonth", "sonicPending", "sonicAll"]);
-        return solves;
+    // Moves any older layout to the current one (idempotent).
+    async function migrateStorage() {
+        const keys = ["schema", ...Object.values(STORAGE_KEYS), ...Object.values(LEGACY_KEYS)];
+        const data = await storageGet(keys);
+        const hasLegacy = Object.values(LEGACY_KEYS).some((k) => k in data);
+        if (data.schema === SCHEMA && !hasLegacy) return;
+        const patch = { schema: SCHEMA };
+        for (const g of MM.GAME_IDS) patch[STORAGE_KEYS[g]] = migrate(data, g);
+        await storageSet(patch);
+        // Only drop legacy keys this pass actually read and converted.
+        const converted = Object.values(LEGACY_KEYS).filter((k) => k in data);
+        chrome.storage.local.remove([
+            ...converted,
+            "mode",
+            "autoNavActive",
+            "sonicPhase",
+            "archiveYear",
+            "archiveMonth",
+            "sonicPending",
+            "sonicAll",
+            ...(data.schema === SCHEMA ? [] : ["lastSync"]),
+        ]);
+    }
+
+    async function loadSolves(g = "mini") {
+        await migrateStorage();
+        const key = STORAGE_KEYS[gameId(g)];
+        const data = await storageGet(key);
+        return data[key] || {};
+    }
+
+    async function loadAllSolves() {
+        await migrateStorage();
+        const data = await storageGet(Object.values(STORAGE_KEYS));
+        const out = {};
+        for (const g of MM.GAME_IDS) out[g] = data[STORAGE_KEYS[g]] || {};
+        return out;
     }
 
     async function loadSettings() {
@@ -322,12 +393,14 @@
         });
     }
 
-    function mergeSolves(updates, extra = {}) {
-        return sendToBackground({ type: "mergeSolves", updates, ...extra });
+    function mergeSolves(game, updates, extra = {}) {
+        return sendToBackground({ type: "mergeSolves", game: gameId(game), updates, ...extra });
     }
 
     Object.assign(MM, {
         SCHEMA,
+        STORAGE_KEYS,
+        LEGACY_KEYS,
         DEFAULT_SETTINGS,
         cleanEntry,
         migrate,
@@ -343,7 +416,9 @@
         fromJSON,
         storageGet,
         storageSet,
+        migrateStorage,
         loadSolves,
+        loadAllSolves,
         loadSettings,
         saveSettings,
         sendToBackground,

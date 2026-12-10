@@ -4,11 +4,12 @@
 // as of December 2026 (the old /svc/crosswords/v3/puzzles.json list and
 // /svc/crosswords/v6/game/{id}.json endpoints were retired).
 //
-//   Archive (puzzle ids):  /svc/games/v1/archive/crossword_mini/{start}/{end}
-//                          at most 31 puzzles per response
-//   Saved games (you):     /svc/games/state/crossword_mini/latests?puzzle_ids=..
+//   Archive (puzzle ids):  /svc/games/v1/archive/{apiKey}/{start}/{end}
+//                          public; at most 31 puzzles per response
+//   Saved games (you):     /svc/games/state/{apiKey}/latests?puzzle_ids=..
 //                          at most 30 ids per request, needs the NYT-S cookie
 //
+// apiKey is crossword_mini, crossword_midi or crossword_daily.
 // Must run on https://www.nytimes.com (a content script) so the user's
 // session cookie is sent.
 (function (root) {
@@ -28,7 +29,8 @@
 
     const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-    function createClient({ fetchImpl, signal } = {}) {
+    function createClient({ fetchImpl, signal, game = "mini" } = {}) {
+        const apiKey = MM.game(game).apiKey;
         const doFetch = fetchImpl || ((...a) => root.fetch(...a));
 
         async function request(path, { allow400 = false } = {}) {
@@ -78,7 +80,7 @@
         // One archive window; splits itself if the 31-result cap may have cut it.
         async function archiveWindow(start, end) {
             const data = await request(
-                `/svc/games/v1/archive/crossword_mini/${start}/${end}`,
+                `/svc/games/v1/archive/${apiKey}/${start}/${end}`,
                 { allow400: true }
             );
             const list = Array.isArray(data)
@@ -96,7 +98,7 @@
             return a.concat(b);
         }
 
-        // Every Mini between two ISO dates: [{ id, date }], oldest first.
+        // Every puzzle between two ISO dates: [{ id, date }], oldest first.
         // On dates with two puzzles, the lowest id (the regular Mini) wins.
         async function archive(start, end, { concurrency = 4, onWindow } = {}) {
             const windows = [];
@@ -126,9 +128,10 @@
             const out = new Map();
             await pool(batches, concurrency, async (batch) => {
                 const data = await request(
-                    `/svc/games/state/crossword_mini/latests?puzzle_ids=${batch.join(",")}`
+                    `/svc/games/state/${apiKey}/latests?puzzle_ids=${batch.join(",")}`
                 );
                 for (const s of (data && data.states) || []) {
+                    if (s.game && s.game !== apiKey) continue;
                     out.set(Number(s.puzzle_id), parseGameData(s.game_data || {}));
                 }
                 onBatch && onBatch(batch.length);
@@ -139,8 +142,11 @@
         return { request, archive, archiveWindow, states };
     }
 
+    // Same rule the NYT web app uses: solved once firstSolve is set and
+    // there's a first-solve date (older states may omit the date field).
     function parseGameData(g) {
-        const solved = !!g.firstSolve;
+        const solved =
+            (g.firstSolve || 0) > 0 && (!("firstSolveDate" in g) || g.firstSolveDate != null);
         const sec = solved ? MM.parseTime(g.playTimeSeconds) : null;
         return {
             sec,
@@ -152,6 +158,7 @@
             star: g.star || null,
             help: !!(g.firstSolveUsedAid || g.revealed || g.usedHelp),
             at: typeof g.firstSolve === "number" && g.firstSolve > 1e9 ? g.firstSolve : null,
+            on: solved ? MM.normalizeDate(g.firstSolveDate) : null,
             solved,
         };
     }

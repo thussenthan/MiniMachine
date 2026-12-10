@@ -25,6 +25,28 @@
                 height: 40px;
                 object-fit: contain;
             }
+            #gameTabs {
+                display: flex;
+                gap: 4px;
+                background: var(--card-bg);
+                border: 1px solid var(--border-color);
+                border-radius: 999px;
+                padding: 3px;
+            }
+            #gameTabs a {
+                color: var(--text-color);
+                text-decoration: none;
+                padding: 6px 14px;
+                border-radius: 999px;
+                font-size: 14px;
+            }
+            #gameTabs a:hover {
+                color: #fff;
+            }
+            #gameTabs a.active {
+                background: var(--accent-color);
+                color: #fff;
+            }
             .inline-stats {
                 margin-left: auto;
                 display: flex;
@@ -290,6 +312,11 @@
         <div class="header-inline">
             <img src="assets/images/logo.png" alt="" class="header-logo" />
             <h1><b>Your MiniMachine Statistics</b></h1>
+            <nav id="gameTabs" aria-label="Game">
+                <a href="?game=mini" data-game="mini">Mini</a>
+                <a href="?game=midi" data-game="midi">Midi</a>
+                <a href="?game=daily" data-game="daily">Crossword</a>
+            </nav>
             <div id="inlineStats" class="inline-stats"></div>
         </div>
 
@@ -343,6 +370,7 @@
             <div class="card">
                 <h2>By Day of Week</h2>
                 <div class="chart-box tall"><canvas id="weekdayChart"></canvas></div>
+                <table id="weekdayTable" style="margin-top: 10px"></table>
             </div>
             <div class="card">
                 <h2>Monthly Average</h2>
@@ -369,9 +397,9 @@
 
         <div class="card settings" id="settings" style="margin-top: 10px">
             <h2>Settings</h2>
-            <label><input type="checkbox" data-setting="autoSync" /> Auto-sync recent solves when you open an NYT crossword page</label>
-            <label><input type="checkbox" data-setting="showNextButton" /> Show the "Next unsolved" button on Mini pages</label>
-            <label><input type="checkbox" data-setting="autoAdvance" /> Binge mode: jump to the next unsolved Mini right after a solve</label>
+            <label><input type="checkbox" data-setting="autoSync" /> Auto-sync recent solves (all three games) when you open an NYT crossword page</label>
+            <label><input type="checkbox" data-setting="showNextButton" /> Show the "Next unsolved" button on Mini, Midi and Crossword pages</label>
+            <label><input type="checkbox" data-setting="autoAdvance" /> Binge mode: jump to the next unsolved puzzle right after a solve</label>
             <label><input type="checkbox" data-setting="excludeAssisted" /> Leave solves that used check/reveal out of time stats</label>
             <label><input type="checkbox" data-setting="badge" /> Show ✓ on the toolbar icon once today's Mini is solved</label>
             <label>

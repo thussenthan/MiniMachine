@@ -4,7 +4,45 @@
 (function (root) {
     const MM = (root.MM = root.MM || {});
 
-    const MINI_START = "2014-08-21"; // first NYT Mini
+    // Supported NYT crosswords. Puzzles come out the evening before their
+    // date: 22:00 ET, or 18:00 ET on the weekdays in earlyRelease (the day
+    // *before* the puzzle's date: 6 = Saturday evening for Sunday's puzzle).
+    const GAMES = {
+        mini: {
+            id: "mini",
+            label: "Mini",
+            apiKey: "crossword_mini",
+            path: "mini",
+            firstDate: "2014-08-21",
+            earlyRelease: [6],
+            bigDay: 6, // Saturday Minis are the bigger 7x7 grid
+            bigLabel: "Saturday (7×7)",
+        },
+        midi: {
+            id: "midi",
+            label: "Midi",
+            apiKey: "crossword_midi",
+            path: "midi",
+            firstDate: "2026-02-25",
+            earlyRelease: [6],
+            bigDay: 6,
+            bigLabel: "Saturday",
+        },
+        daily: {
+            id: "daily",
+            label: "Crossword",
+            apiKey: "crossword_daily",
+            path: "daily",
+            firstDate: "1993-11-21",
+            earlyRelease: [6, 0], // Sunday's and Monday's come out at 18:00
+            bigDay: 0, // the Sunday 21x21
+            bigLabel: "Sunday",
+        },
+    };
+    const GAME_IDS = Object.keys(GAMES);
+    const game = (g) => GAMES[g] || (g && g.id && GAMES[g.id]) || GAMES.mini;
+
+    const MINI_START = GAMES.mini.firstDate; // first NYT Mini
     const DAY_MS = 86400000;
     const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
     const WEEKDAYS_LONG = [
@@ -90,16 +128,19 @@
         };
     }
 
-    // The newest Mini that has been released. Mon–Sat puzzles go live at
-    // 10 p.m. ET the night before; Sunday's goes live at 6 p.m. ET Saturday.
-    function latestPuzzleDate(now = new Date()) {
+    // The newest puzzle of a game that has been released.
+    function latestPuzzleDate(now = new Date(), g = "mini") {
         const { iso, hour } = easternParts(now);
-        const releaseHour = weekday(iso) === 6 ? 18 : 22;
+        const releaseHour = game(g).earlyRelease.includes(weekday(iso)) ? 18 : 22;
         return hour >= releaseHour ? addDays(iso, 1) : iso;
     }
 
-    function totalPuzzlesSince(start = MINI_START, now = new Date()) {
-        return diffDays(start, latestPuzzleDate(now)) + 1;
+    function totalPuzzles(g = "mini", now = new Date()) {
+        return diffDays(game(g).firstDate, latestPuzzleDate(now, g)) + 1;
+    }
+
+    function isBigDay(iso, g = "mini") {
+        return weekday(iso) === game(g).bigDay;
     }
 
     // "2025-01-03" -> "1/3/2025"
@@ -119,21 +160,28 @@
         });
     }
 
-    function miniUrl(iso) {
-        return `https://www.nytimes.com/crosswords/game/mini/${iso.replace(
+    function puzzleUrl(iso, g = "mini") {
+        return `https://www.nytimes.com/crosswords/game/${game(g).path}/${iso.replace(
             /-/g,
             "/"
         )}`;
     }
+    const miniUrl = (iso) => puzzleUrl(iso, "mini");
 
-    // Extracts the puzzle date from a Mini URL; base URL means "latest".
-    function dateFromMiniUrl(url, now = new Date()) {
+    // { game, date } for a puzzle page URL (no date = latest), else null.
+    function parsePuzzleUrl(url, now = new Date()) {
         const m = String(url).match(
-            /\/crosswords\/game\/mini(?:\/(\d{4})\/(\d{2})\/(\d{2}))?(?:[/?#]|$)/
+            /\/crosswords\/game\/(mini|midi|daily)(?:\/(\d{4})\/(\d{2})\/(\d{2}))?(?:[/?#]|$)/
         );
         if (!m) return null;
-        if (m[1]) return validate(+m[1], +m[2], +m[3]);
-        return latestPuzzleDate(now);
+        const date = m[2] ? validate(+m[2], +m[3], +m[4]) : latestPuzzleDate(now, m[1]);
+        return date ? { game: m[1], date } : null;
+    }
+
+    // Back-compat: the date of a Mini URL.
+    function dateFromMiniUrl(url, now = new Date()) {
+        const p = parsePuzzleUrl(url, now);
+        return p && p.game === "mini" ? p.date : null;
     }
 
     // Seconds -> "m:ss" (or "h:mm:ss").
@@ -178,6 +226,9 @@
     }
 
     Object.assign(MM, {
+        GAMES,
+        GAME_IDS,
+        game,
         MINI_START,
         WEEKDAYS,
         WEEKDAYS_LONG,
@@ -189,10 +240,13 @@
         normalizeDate,
         easternParts,
         latestPuzzleDate,
-        totalPuzzlesSince,
+        totalPuzzles,
+        isBigDay,
         toUSDate,
         prettyDate,
+        puzzleUrl,
         miniUrl,
+        parsePuzzleUrl,
         dateFromMiniUrl,
         formatSeconds,
         parseTime,

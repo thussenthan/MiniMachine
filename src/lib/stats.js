@@ -44,19 +44,26 @@
         return list.filter((r) => r.date >= start && r.date <= endDate);
     }
 
-    // Count of puzzles released in the window, optionally Saturday-only or not.
-    function possibleInLastDays(days, endDate = MM.latestPuzzleDate(), sat = null) {
-        let start = Number.isFinite(days)
-            ? MM.addDays(endDate, -(days - 1))
-            : MM.MINI_START;
-        if (start < MM.MINI_START) start = MM.MINI_START;
+    // Puzzles released in the window. `day` filters by weekday:
+    // null = all, a number 0-6 = that weekday, true/false = Saturdays / not.
+    function possibleInLastDays(
+        days,
+        endDate = MM.latestPuzzleDate(),
+        day = null,
+        firstDate = MM.MINI_START
+    ) {
+        let start = Number.isFinite(days) ? MM.addDays(endDate, -(days - 1)) : firstDate;
+        if (start < firstDate) start = firstDate;
         const total = MM.diffDays(start, endDate) + 1;
-        if (sat === null) return Math.max(0, total);
-        // Count Saturdays between start and endDate.
-        const firstSatOffset = (6 - MM.weekday(start) + 7) % 7;
-        const saturdays =
-            total > firstSatOffset ? Math.floor((total - 1 - firstSatOffset) / 7) + 1 : 0;
-        return sat ? saturdays : total - saturdays;
+        if (total <= 0) return 0;
+        if (day === null) return total;
+        const countDay = (wd) => {
+            const offset = (wd - MM.weekday(start) + 7) % 7;
+            return total > offset ? Math.floor((total - 1 - offset) / 7) + 1 : 0;
+        };
+        if (day === true) return countDay(6);
+        if (day === false) return total - countDay(6);
+        return countDay(day);
     }
 
     // Streaks of consecutive solved dates.
@@ -126,7 +133,7 @@
         const min = Math.min(...times);
         const max = Math.max(...times);
         const span = Math.max(1, max - min);
-        const nice = [1, 2, 5, 10, 15, 20, 30, 60, 120, 300, 600];
+        const nice = [1, 2, 5, 10, 15, 20, 30, 60, 120, 300, 600, 900, 1800, 3600];
         const width = nice.find((w) => span / w <= targetBins) || Math.ceil(span / targetBins);
         const start = Math.floor(min / width) * width;
         const bins = Math.floor((max - start) / width) + 1;

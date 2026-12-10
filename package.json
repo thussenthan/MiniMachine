@@ -1,6 +1,6 @@
 {
     "name": "minimachine",
-    "version": "3.0.0",
+    "version": "3.1.0",
     "private": true,
     "description": "Chrome extension that syncs and analyzes your NYT Mini crossword solve times.",
     "scripts": {

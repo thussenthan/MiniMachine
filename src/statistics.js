@@ -7,6 +7,19 @@ document.addEventListener("DOMContentLoaded", () => {
         "#6493e6";
     const GOLD = "#e6b800";
     const GRID = "rgba(255,255,255,0.15)";
+    // Which game this page shows: statistics.html?game=mini|midi|daily
+    const params = new URLSearchParams(location.search);
+    const GAME = MM.GAMES[params.get("game")] ? params.get("game") : "mini";
+    const G = MM.GAMES[GAME];
+    const FIRST = G.firstDate;
+    const big = (date) => MM.isBigDay(date, GAME);
+    // "Fast" thresholds for the milestones, per game.
+    const FAST = { mini: [30, 60], midi: [60, 120], daily: [600, 1200] }[GAME];
+    document.title = `${G.label} Statistics - MiniMachine`;
+    document.querySelectorAll("#gameTabs a").forEach((a) => {
+        a.classList.toggle("active", a.dataset.game === GAME);
+        a.href = `?game=${a.dataset.game}${location.hash}`;
+    });
     const PERIODS = [
         { key: "7", days: 7, label: "last 7 days" },
         { key: "30", days: 30, label: "last 30 days" },
@@ -43,7 +56,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
     const fmt = MM.formatSeconds;
     const puzzleLink = (date, text) =>
-        el("a", { href: MM.miniUrl(date), target: "_blank", rel: "noopener noreferrer" }, text);
+        el("a", { href: MM.puzzleUrl(date, GAME), target: "_blank", rel: "noopener noreferrer" }, text);
 
     function starMark(r) {
         if (!r.star) return null;
@@ -65,18 +78,18 @@ document.addEventListener("DOMContentLoaded", () => {
 
     // ---------------------------------------------------------------- state
 
-    let state = { solves: {}, settings: { ...MM.DEFAULT_SETTINGS } };
+    let state = { solves: {}, all: {}, settings: { ...MM.DEFAULT_SETTINGS } };
 
     async function load() {
-        const [solves, settings] = await Promise.all([MM.loadSolves(), MM.loadSettings()]);
-        state = { solves, settings };
+        const [all, settings] = await Promise.all([MM.loadAllSolves(), MM.loadSettings()]);
+        state = { solves: all[GAME], all, settings };
         render();
     }
 
     // ---------------------------------------------------------------- render
 
     function render() {
-        const today = MM.latestPuzzleDate();
+        const today = MM.latestPuzzleDate(new Date(), GAME);
         const all = MM.toList(state.solves);
         const timed = all.filter(
             (r) => r.sec != null && !(state.settings.excludeAssisted && r.help)
@@ -95,6 +108,7 @@ document.addEventListener("DOMContentLoaded", () => {
         renderReminder(timed, today);
         renderHeatmap(timed, today);
         renderWeekday(timed);
+        renderWeekdayTable(timed, all, today);
         renderMonthly(timed);
         renderBests(timed, all);
         renderTable(all);
@@ -102,10 +116,10 @@ document.addEventListener("DOMContentLoaded", () => {
     }
 
     function renderHeader(timed, solvedDates, today) {
-        const total = MM.totalPuzzlesSince();
+        const total = MM.totalPuzzles(GAME);
         const st = MM.streaks(solvedDates, today);
         const s = MM.summarize(timed.map((r) => r.sec));
-        const sat = MM.summarize(timed.filter((r) => MM.isSaturday(r.date)).map((r) => r.sec));
+        const sat = MM.summarize(timed.filter((r) => big(r.date)).map((r) => r.sec));
         const chip = (label, value, title) =>
             el("span", { class: "chip", title: title || "" }, `${label} `, el("b", {}, value));
 
@@ -120,7 +134,7 @@ document.addEventListener("DOMContentLoaded", () => {
             chip(
                 "Solved",
                 `${solvedDates.length} (${((100 * solvedDates.length) / total).toFixed(1)}%)`,
-                `${solvedDates.length} of ${total} Minis since ${MM.toUSDate(MM.MINI_START)}`
+                `${solvedDates.length} of ${total} ${G.label} puzzles since ${MM.toUSDate(FIRST)}`
             ),
             streakChip,
             chip(
@@ -129,7 +143,7 @@ document.addEventListener("DOMContentLoaded", () => {
                 st.longestStart ? `${MM.toUSDate(st.longestStart)} – ${MM.toUSDate(st.longestEnd)}` : ""
             ),
             chip("Best", s ? fmt(s.min) : "N/A"),
-            chip("Best Sat", sat ? fmt(sat.min) : "N/A"),
+            chip(`Best ${MM.WEEKDAYS[G.bigDay]}`, sat ? fmt(sat.min) : "N/A"),
             chip("Avg", s ? fmt(s.mean) : "N/A")
         );
     }
@@ -142,8 +156,8 @@ document.addEventListener("DOMContentLoaded", () => {
         }
         banner.style.display = "block";
         banner.replaceChildren(
-            "No data yet. Open the MiniMachine popup and click the robot to sync your recent solves, ",
-            "or Sonic to pull your entire Mini history from NYT. You'll need to be signed in on nytimes.com."
+            `No ${G.label} data yet. Open the MiniMachine popup and click the robot to sync your recent solves, `,
+            "or Sonic to pull your entire history from NYT. You'll need to be signed in on nytimes.com."
         );
     }
 
@@ -160,7 +174,7 @@ document.addEventListener("DOMContentLoaded", () => {
             ...[...shown.map((r, i) =>
                 el(
                     "li",
-                    { class: MM.isSaturday(r.date) ? "saturday" : "" },
+                    { class: big(r.date) ? "saturday" : "" },
                     el("span", {}, `${i + 1}. `, puzzleLink(r.date, MM.prettyDate(r.date))),
                     el("span", {}, fmt(r.sec), starMark(r))
                 )
@@ -195,13 +209,21 @@ document.addEventListener("DOMContentLoaded", () => {
     }
 
     function renderStats(p, group, today) {
-        const sat = group.filter((r) => MM.isSaturday(r.date));
-        const non = group.filter((r) => !MM.isSaturday(r.date));
-        const possible = (s) => MM.possibleInLastDays(p.days, today, s);
+        const possible = (day) => MM.possibleInLastDays(p.days, today, day, FIRST);
+        const allBlock = statsBlock("All Puzzles", group, possible(null), false);
+        if (GAME === "daily") {
+            // Difficulty rises Mon→Sat, so the Crossword gets a per-weekday
+            // table (below) instead of a two-way split.
+            $(`stats${p.key}`).replaceChildren(...allBlock);
+            return;
+        }
+        const bigOnes = group.filter((r) => big(r.date));
+        const rest = group.filter((r) => !big(r.date));
+        const bigCount = possible(G.bigDay);
         $(`stats${p.key}`).replaceChildren(
-            ...statsBlock("Mon–Fri & Sun", non, possible(false), false),
-            ...statsBlock("Saturday (7×7)", sat, possible(true), true),
-            ...statsBlock("All Puzzles", group, possible(null), false)
+            ...statsBlock("Other days", rest, possible(null) - bigCount, false),
+            ...statsBlock(G.bigLabel, bigOnes, bigCount, true),
+            ...allBlock
         );
     }
 
@@ -212,12 +234,14 @@ document.addEventListener("DOMContentLoaded", () => {
             box.replaceChildren();
             return;
         }
-        const target = MM.findUnsolvedLocal(state.solves, today);
+        const target = MM.findUnsolvedLocal(state.solves, today, GAME);
         box.replaceChildren(
             el(
                 "div",
                 { class: "reminder" },
-                "Alright, you cheeky chappie: time to hop to it! Grab your cuppa, give those New York Times mini puzzles a go, and remember: ",
+                `Alright, you cheeky chappie: time to hop to it! Grab your cuppa, give those New York Times ${
+                    GAME === "daily" ? "crosswords" : `${G.label} puzzles`
+                } a go, and remember: `,
                 el("i", {}, '"If you\'re going through hell, keep going."'),
                 el("br"),
                 "Now, show those puzzles who's boss!",
@@ -268,7 +292,7 @@ document.addEventListener("DOMContentLoaded", () => {
                         borderColor: "#4c4c4c",
                         borderWidth: dense ? 0 : 1.5,
                         pointBackgroundColor: group.map((r) =>
-                            MM.isSaturday(r.date) ? ACCENT : "#ffffff"
+                            big(r.date) ? ACCENT : "#ffffff"
                         ),
                         pointBorderColor: "#4c4c4c",
                         pointRadius: dense ? 1.5 : 3,
@@ -322,7 +346,7 @@ document.addEventListener("DOMContentLoaded", () => {
                     // Shift-click a point to open that puzzle.
                     const hit = els.find((e) => e.datasetIndex === 0);
                     if (hit && evt.native && evt.native.shiftKey)
-                        window.open(MM.miniUrl(group[hit.index].date), "_blank");
+                        window.open(MM.puzzleUrl(group[hit.index].date, GAME), "_blank");
                 },
             },
         });
@@ -379,7 +403,7 @@ document.addEventListener("DOMContentLoaded", () => {
                     {
                         label: "Average",
                         data: order.map((d) => (by[d] ? by[d].mean : null)),
-                        backgroundColor: order.map((d) => (d === 6 ? ACCENT : "#5a5a5a")),
+                        backgroundColor: order.map((d) => (d === G.bigDay ? ACCENT : "#5a5a5a")),
                         borderRadius: 3,
                     },
                     {
@@ -406,6 +430,34 @@ document.addEventListener("DOMContentLoaded", () => {
                 },
             },
         }));
+    }
+
+    // Per-weekday table: solved, best, median, average, gold-star rate.
+    function renderWeekdayTable(timed, all, today) {
+        const order = [1, 2, 3, 4, 5, 6, 0];
+        const by = MM.byWeekday(timed);
+        const head = el(
+            "thead",
+            {},
+            el("tr", {}, ...["Day", "Solved", "Best", "Median", "Average", "Gold ★"].map((h) => el("th", {}, h)))
+        );
+        const rows = order.map((d) => {
+            const s = by[d];
+            const solved = all.filter((r) => MM.weekday(r.date) === d && MM.isSolved(r));
+            const possible = MM.possibleInLastDays(Infinity, today, d, FIRST);
+            const gold = solved.filter((r) => r.star === "gold").length;
+            return el(
+                "tr",
+                { class: d === G.bigDay ? "saturday" : "" },
+                el("td", {}, MM.WEEKDAYS_LONG[d]),
+                el("td", {}, `${solved.length} / ${possible}`),
+                el("td", {}, s ? fmt(s.min) : "—"),
+                el("td", {}, s ? fmt(s.median) : "—"),
+                el("td", {}, s ? fmt(s.mean) : "—"),
+                el("td", {}, solved.length ? `${Math.round((100 * gold) / solved.length)}%` : "—")
+            );
+        });
+        $("weekdayTable").replaceChildren(head, el("tbody", {}, ...rows));
     }
 
     function renderMonthly(timed) {
@@ -464,7 +516,7 @@ document.addEventListener("DOMContentLoaded", () => {
         start = MM.addDays(start, -MM.weekday(start));
         const cells = [];
         for (let d = start; d <= MM.addDays(today, 6 - MM.weekday(today)); d = MM.addDays(d, 1)) {
-            if (d > today || d < MM.MINI_START) {
+            if (d > today || d < FIRST) {
                 cells.push(el("div", { class: "empty" }));
                 continue;
             }
@@ -495,7 +547,7 @@ document.addEventListener("DOMContentLoaded", () => {
                 ? pbs.map((r) =>
                       el(
                           "li",
-                          { class: MM.isSaturday(r.date) ? "saturday" : "" },
+                          { class: big(r.date) ? "saturday" : "" },
                           el("span", {}, puzzleLink(r.date, MM.prettyDate(r.date))),
                           el("span", {}, fmt(r.sec), starMark(r))
                       )
@@ -510,8 +562,8 @@ document.addEventListener("DOMContentLoaded", () => {
             .filter(Boolean)
             .sort((a, b) => a.mean - b.mean)[0];
         $("milestones").replaceChildren(
-            row("Under 30 seconds", count((r) => r.sec < 30)),
-            row("Under 1 minute", count((r) => r.sec < 60)),
+            row(`Under ${fmt(FAST[0])}`, count((r) => r.sec < FAST[0])),
+            row(`Under ${fmt(FAST[1])}`, count((r) => r.sec < FAST[1])),
             row("Gold stars", all.filter((r) => r.star === "gold").length),
             row("Solved with check/reveal", all.filter((r) => r.help && MM.isSolved(r)).length),
             row(
@@ -552,7 +604,7 @@ document.addEventListener("DOMContentLoaded", () => {
             ...shown.map((r) =>
                 el(
                     "tr",
-                    { class: MM.isSaturday(r.date) ? "saturday" : "" },
+                    { class: big(r.date) ? "saturday" : "" },
                     el("td", {}, puzzleLink(r.date, MM.toUSDate(r.date))),
                     el("td", {}, MM.WEEKDAYS[MM.weekday(r.date)]),
                     el("td", {}, r.sec != null ? fmt(r.sec) : MM.isSolved(r) ? "solved" : r.pct ? `${r.pct}% filled` : "—"),
@@ -642,14 +694,15 @@ document.addEventListener("DOMContentLoaded", () => {
     }
 
     $("exportCSV").addEventListener("click", () => {
-        if (!Object.keys(state.solves).length) return status("Nothing to export yet.", true);
-        download(`minimachine-${MM.latestPuzzleDate()}.csv`, MM.toCSV(state.solves), "text/csv");
+        if (!MM.GAME_IDS.some((g) => Object.keys(state.all[g] || {}).length))
+            return status("Nothing to export yet.", true);
+        download(`minimachine-${MM.latestPuzzleDate()}.csv`, MM.toCSV(state.all), "text/csv");
     });
 
     $("exportJSON").addEventListener("click", () => {
         download(
             `minimachine-backup-${MM.latestPuzzleDate()}.json`,
-            MM.toJSON(state.solves, state.settings),
+            MM.toJSON(state.all, state.settings),
             "application/json"
         );
     });
@@ -663,13 +716,20 @@ document.addEventListener("DOMContentLoaded", () => {
         try {
             const text = await file.text();
             const isJSON = /\.json$/i.test(file.name) || /^\s*\{/.test(text);
-            const parsed = isJSON ? MM.fromJSON(text) : MM.fromCSV(text);
-            const n = Object.keys(parsed.updates).length;
+            // CSVs without a Game column go to the game this page shows.
+            const parsed = isJSON ? MM.fromJSON(text) : MM.fromCSV(text, GAME);
+            let n = 0;
+            let changed = 0;
+            for (const g of MM.GAME_IDS) {
+                const rows = Object.keys(parsed.updates[g] || {}).length;
+                if (!rows) continue;
+                n += rows;
+                changed += (await MM.mergeSolves(g, parsed.updates[g])).changed;
+            }
             if (!n) throw new Error("No puzzle rows found in that file.");
-            const res = await MM.mergeSolves(parsed.updates);
             if (parsed.settings) await MM.saveSettings(parsed.settings);
             status(
-                `Imported ${n} rows (${res.changed} new or updated)${
+                `Imported ${n} rows (${changed} new or updated)${
                     parsed.skipped ? `, skipped ${parsed.skipped} unreadable` : ""
                 }.`
             );
@@ -681,16 +741,16 @@ document.addEventListener("DOMContentLoaded", () => {
     $("clearData").addEventListener("click", async () => {
         if (
             !window.confirm(
-                "Delete all saved solve data?\nThis can't be undone. (Your times on NYT are not affected and can be synced again.)"
+                "Delete all saved solve data (Mini, Midi and Crossword)?\nThis can't be undone. (Your times on NYT are not affected and can be synced again.)"
             )
         )
             return;
-        await MM.sendToBackground({ type: "replaceSolves", solves: {} });
+        await MM.sendToBackground({ type: "replaceSolves", games: {} });
         status("All data cleared.");
     });
 
     $("shareStats").addEventListener("click", async () => {
-        const today = MM.latestPuzzleDate();
+        const today = MM.latestPuzzleDate(new Date(), GAME);
         const all = MM.toList(state.solves);
         const timed = all.filter((r) => r.sec != null);
         const solvedDates = all.filter((r) => MM.isSolved(r)).map((r) => r.date);
@@ -699,10 +759,10 @@ document.addEventListener("DOMContentLoaded", () => {
         const m30 = MM.summarize(MM.inLastDays(timed, 30, today).map((r) => r.sec));
         const t = state.solves[today];
         const text = [
-            "🧩 My NYT Mini stats (via MiniMachine)",
+            `🧩 My NYT ${G.label} stats (via MiniMachine)`,
             MM.isSolved(t) ? `Today: ${fmt(t.sec)}${t.star === "gold" ? " ⭐" : ""}` : null,
             `🔥 Streak: ${st.current} (longest ${st.longest})`,
-            `✅ Solved: ${solvedDates.length} Minis`,
+            `✅ Solved: ${solvedDates.length} ${G.label} puzzles`,
             s ? `⚡ Best: ${fmt(s.min)} · Avg: ${fmt(s.mean)}` : null,
             m30 ? `📅 Last 30 days avg: ${fmt(m30.mean)}` : null,
         ]
@@ -720,7 +780,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
     chrome.storage.onChanged.addListener((changes, area) => {
         if (area !== "local") return;
-        if (changes.solves || changes.settings) load();
+        if (changes[MM.STORAGE_KEYS[GAME]] || changes.settings) load();
     });
 
     if (location.hash === "#settings") {
