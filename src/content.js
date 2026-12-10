@@ -218,10 +218,13 @@
     // toast("text") for a one-liner, or toast({ title, detail, pb, gold,
     // countdown }) for a solve card. `countdown` (ms) drains a bar along the
     // bottom and counts the seconds down in `detail` ("{s}" placeholder).
+    let toastsOn = true; // settings.showToasts, kept current below
     function toast(content, ms = 4000, action) {
+        const c = typeof content === "string" ? { title: content } : content;
+        // The binge-mode countdown always shows: it's the only way to "Stay".
+        if (!toastsOn && !c.countdown) return null;
         const { toasts, logo } = getUI();
         toasts.textContent = "";
-        const c = typeof content === "string" ? { title: content } : content;
         const el = document.createElement("div");
         el.className = "toast";
         const img = document.createElement("img");
@@ -472,10 +475,15 @@
             const o = changes.settings.oldValue || {};
             const n = changes.settings.newValue || {};
             if (o.showNextButton !== n.showNextButton) initMiniPage();
+            if (o.showToasts !== n.showToasts) {
+                toastsOn = n.showToasts !== false;
+                if (!toastsOn && ui) ui.toasts.textContent = "";
+            }
         }
     });
 
     if (window.top === window) {
+        MM.loadSettings().then((st) => (toastsOn = st.showToasts !== false));
         initMiniPage();
         maybeAutoSync();
     }
