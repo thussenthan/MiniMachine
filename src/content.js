@@ -130,73 +130,157 @@
         host.id = "minimachine-root";
         host.style.cssText = "all: initial; position: fixed; z-index: 2147483000; right: 16px; bottom: 16px;";
         const shadow = host.attachShadow({ mode: "open" });
+        const logo = chrome.runtime.getURL("assets/images/logo.png");
         shadow.innerHTML = `
             <style>
-                :host { font-family: "Segoe UI", system-ui, sans-serif; }
-                .wrap { font-family: "Segoe UI", system-ui, -apple-system, sans-serif; display: flex; flex-direction: column; align-items: flex-end; gap: 8px; }
-                .toast {
-                    background: #121212; color: #e0e0e0; border: 1px solid #333;
-                    border-left: 3px solid #6493e6; border-radius: 8px;
-                    padding: 10px 14px; font-size: 14px; max-width: 320px;
-                    box-shadow: 0 4px 16px rgba(0,0,0,.35);
-                    display: flex; gap: 10px; align-items: center;
+                .wrap {
+                    font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+                    display: flex; flex-direction: column; align-items: flex-end; gap: 8px;
+                    color: #e0e0e0; font-size: 14px; line-height: 1.3;
                 }
-                .toast button { margin-left: auto; }
+                img.logo { width: 22px; height: 22px; object-fit: contain; object-view-box: inset(0 3px 1px 2px); flex: none; }
+                .toast {
+                    position: relative; overflow: hidden;
+                    background: #1e1e1e; border: 1px solid #333; border-radius: 12px;
+                    padding: 10px 12px; max-width: 340px; min-width: 220px;
+                    box-shadow: 0 8px 24px rgba(0,0,0,.35);
+                    display: flex; gap: 10px; align-items: center;
+                    animation: in .22s ease-out;
+                }
+                .toast.out { animation: out .2s ease-in forwards; }
+                .toast .text { min-width: 0; }
+                .toast b { display: block; color: #fff; font-weight: 600; }
+                .toast b span { color: #6493e6; }
+                .toast small { display: block; color: #9a9a9a; font-size: 12px; margin-top: 1px; }
+                .toast .pb { color: #e6b800; }
+                .toast b .gold { color: #e6b800; }
+                .toast .bar {
+                    position: absolute; left: 0; bottom: 0; height: 3px; width: 100%;
+                    background: #6493e6; transform-origin: left;
+                }
                 button {
-                    font: inherit; font-size: 14px; cursor: pointer;
-                    background: #121212; color: #fff; border: 1px solid #333;
-                    border-radius: 999px; padding: 9px 16px;
-                    box-shadow: 0 4px 16px rgba(0,0,0,.35);
-                    transition: background .2s, border-color .2s;
+                    font: inherit; font-size: 13px; cursor: pointer; margin: 0;
+                    background: #2a2a2a; color: #fff; border: 1px solid #3a3a3a;
+                    border-radius: 999px; padding: 6px 12px;
+                    transition: background .15s, border-color .15s;
                 }
                 button:hover { background: #6493e6; border-color: #6493e6; }
-                .next { position: relative; display: flex; align-items: center; gap: 8px; }
-                .next img { width: 18px; height: 18px; }
-                .close {
-                    position: absolute; top: -6px; right: -6px; width: 18px; height: 18px;
-                    padding: 0; border-radius: 50%; font-size: 12px; line-height: 16px;
-                    display: none; box-shadow: none;
+                button:focus-visible { outline: 2px solid #6493e6; outline-offset: 2px; }
+                .toast button { margin-left: auto; flex: none; }
+                .nextwrap { position: relative; display: flex; }
+                .next {
+                    display: flex; align-items: center; gap: 8px;
+                    background: #1e1e1e; border-color: #333; font-size: 14px;
+                    padding: 8px 16px 8px 10px; box-shadow: 0 8px 24px rgba(0,0,0,.35);
                 }
-                .next:hover .close { display: block; }
+                .next b { font-weight: 600; }
+                .next small { color: #9a9a9a; font-size: 12px; }
+                .next:hover { background: #262c38; border-color: #6493e6; }
+                .next:hover small { color: #c9d6f2; }
+                .hide {
+                    position: absolute; top: -7px; right: -7px; width: 20px; height: 20px;
+                    padding: 0; font-size: 13px; line-height: 18px; text-align: center;
+                    border-radius: 50%; background: #2a2a2a; color: #bbb;
+                    opacity: 0; transition: opacity .15s;
+                }
+                .nextwrap:hover .hide, .hide:focus-visible { opacity: 1; }
                 .hidden { display: none !important; }
+                @keyframes in { from { opacity: 0; transform: translateY(8px); } }
+                @keyframes out { to { opacity: 0; transform: translateY(8px); } }
+                @keyframes drain { to { transform: scaleX(0); } }
+                @media (prefers-reduced-motion: reduce) {
+                    .toast, .toast.out { animation: none; }
+                }
             </style>
             <div class="wrap">
-                <div class="toasts"></div>
-                <button class="next hidden">
-                    <img alt="" src="${chrome.runtime.getURL("assets/images/logo.png")}">
-                    <span>Next unsolved ›</span>
-                    <span class="close" title="Hide">×</span>
-                </button>
+                <div class="toasts" role="status" aria-live="polite"></div>
+                <div class="nextwrap hidden">
+                    <button class="next">
+                        <img class="logo" alt="" src="${logo}">
+                        <b>Next unsolved</b><small class="nextGame"></small> ›
+                    </button>
+                    <button class="hide" title="Hide for now (turn it off in Settings)" aria-label="Hide Next unsolved button">×</button>
+                </div>
             </div>`;
         document.body.appendChild(host);
         ui = {
             host,
+            logo,
             toasts: shadow.querySelector(".toasts"),
+            nextWrap: shadow.querySelector(".nextwrap"),
             next: shadow.querySelector(".next"),
-            close: shadow.querySelector(".close"),
+            nextGame: shadow.querySelector(".nextGame"),
+            close: shadow.querySelector(".hide"),
         };
         return ui;
     }
 
-    function toast(text, ms = 4000, action) {
-        const { toasts } = getUI();
+    // toast("text") for a one-liner, or toast({ title, detail, pb, gold,
+    // countdown }) for a solve card. `countdown` (ms) drains a bar along the
+    // bottom and counts the seconds down in `detail` ("{s}" placeholder).
+    function toast(content, ms = 4000, action) {
+        const { toasts, logo } = getUI();
         toasts.textContent = "";
+        const c = typeof content === "string" ? { title: content } : content;
         const el = document.createElement("div");
         el.className = "toast";
-        const span = document.createElement("span");
-        span.textContent = text;
-        el.appendChild(span);
+        const img = document.createElement("img");
+        img.className = "logo";
+        img.alt = "";
+        img.src = logo;
+        const text = document.createElement("div");
+        text.className = "text";
+        const title = document.createElement("b");
+        title.textContent = c.title;
+        if (c.gold) {
+            const star = document.createElement("span");
+            star.className = "gold";
+            star.textContent = " ★";
+            title.appendChild(star);
+        }
+        text.appendChild(title);
+        let detail = null;
+        if (c.pb) {
+            const pb = document.createElement("small");
+            pb.className = "pb";
+            pb.textContent = "🏆 New personal best!";
+            text.appendChild(pb);
+        }
+        if (c.detail) {
+            detail = document.createElement("small");
+            text.appendChild(detail);
+        }
+        el.append(img, text);
         if (action) {
             const b = document.createElement("button");
             b.textContent = action.label;
             b.addEventListener("click", () => {
+                clearInterval(tick);
                 el.remove();
                 action.onClick();
             });
             el.appendChild(b);
         }
+        let tick = null;
+        const setDetail = (left) => {
+            if (detail) detail.textContent = c.detail.replace("{s}", Math.max(1, Math.ceil(left / 1000)));
+        };
+        setDetail(c.countdown || 0);
+        if (c.countdown) {
+            const bar = document.createElement("div");
+            bar.className = "bar";
+            bar.style.animation = `drain ${c.countdown}ms linear forwards`;
+            el.appendChild(bar);
+            const end = Date.now() + c.countdown;
+            tick = setInterval(() => setDetail(end - Date.now()), 250);
+        }
         toasts.appendChild(el);
-        if (ms) setTimeout(() => el.remove(), ms);
+        if (ms)
+            setTimeout(() => {
+                clearInterval(tick);
+                el.classList.add("out");
+                setTimeout(() => el.remove(), 220);
+            }, ms);
         return el;
     }
 
@@ -264,26 +348,33 @@
         if (!page || page.handled) return;
         page.handled = true;
         const { game, date } = page;
+        const G = MM.GAMES[game];
+        // Snapshot the previous best before this solve lands.
+        const before = MM.toList(await MM.loadSolves(game)).filter((r) => r.sec != null && r.date !== date);
+        const prevBest = before.length ? Math.min(...before.map((r) => r.sec)) : null;
         const sec = await recordSolve(game, date, modal);
+        const entry = (await MM.loadSolves(game))[date];
         const settings = await MM.loadSettings();
-        const msg = sec
-            ? `Saved: ${MM.GAMES[game].label} ${MM.prettyDate(date)} in ${MM.formatSeconds(sec)}`
-            : "Solved! (Couldn't read the time; it'll sync later.)";
+        const card = sec
+            ? {
+                  title: `${G.label} solved in ${MM.formatSeconds(sec)}`,
+                  gold: !!(entry && entry.star === "gold"),
+                  pb: prevBest != null && sec < prevBest,
+                  detail: MM.prettyDate(date),
+              }
+            : { title: "Solved!", detail: "Couldn't read the time; it'll sync later." };
+        const next = () => goToUnsolved(game, MM.addDays(date, -1));
         if (settings.autoAdvance && !page.solvedAtLoad) {
             let cancelled = false;
-            toast(`${msg}. Next unsolved in 4s…`, 4500, {
+            toast({ ...card, detail: `${card.detail} · Next unsolved in {s}s`, countdown: 4000 }, 4500, {
                 label: "Stay",
                 onClick: () => (cancelled = true),
             });
             setTimeout(() => {
-                if (!cancelled && page && page.date === date)
-                    goToUnsolved(game, MM.addDays(date, -1));
+                if (!cancelled && page && page.date === date) next();
             }, 4000);
         } else {
-            toast(msg, 6000, {
-                label: "Next ›",
-                onClick: () => goToUnsolved(game, MM.addDays(date, -1)),
-            });
+            toast(card, 7000, { label: "Next ›", onClick: next });
         }
     }
 
@@ -297,14 +388,12 @@
 
         const settings = await MM.loadSettings();
         if (settings.showNextButton) {
-            const { next, close } = getUI();
-            next.classList.remove("hidden");
+            const { next, nextWrap, nextGame, close } = getUI();
+            nextWrap.classList.remove("hidden");
+            nextGame.textContent = MM.GAMES[game].label;
             next.title = `Jump to the next older ${MM.GAMES[game].label} you haven't solved`;
             next.onclick = () => goToUnsolved(game, MM.addDays(date, -1));
-            close.onclick = (e) => {
-                e.stopPropagation();
-                next.classList.add("hidden");
-            };
+            close.onclick = () => nextWrap.classList.add("hidden");
         }
 
         // Was it already solved when we arrived? (Don't auto-advance away
@@ -340,7 +429,7 @@
     function teardownMiniPage() {
         if (page && page.observer) page.observer.disconnect();
         page = null;
-        if (ui) ui.next.classList.add("hidden");
+        if (ui) ui.nextWrap.classList.add("hidden");
     }
 
     // NYT navigates client-side in places; re-init when the URL changes.
