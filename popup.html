@@ -1,185 +1,206 @@
 <!DOCTYPE html>
-<html>
+<html lang="en">
     <head>
         <meta charset="UTF-8" />
         <title>MiniMachine</title>
-        <link
-            href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined"
-            rel="stylesheet"
-        />
+        <link rel="stylesheet" href="src/theme.css" />
         <style>
-            :root {
-                --primary-bg: #121212;
-                --button-bg: #1e1e1e;
-                --text-color: #e0e0e0;
-                --border-color: #333;
-                --accent-color: #6493e6;
-            }
-
             body {
-                background: var(--primary-bg);
-                color: var(--text-color);
-                font-family: "Segoe UI", sans-serif;
-                padding: 20px;
-                width: auto;
-                white-space: normal;
+                width: 320px;
+                padding: 16px;
+                margin: 0;
             }
-
-            button {
-                background: var(--button-bg);
-                color: var(--text-color);
-                border: 1px solid var(--border-color);
-                border-radius: 4px;
-                padding: 10px 15px;
-                cursor: pointer;
-                transition: background 0.3s ease;
-                margin: 5px 0;
-            }
-
-            button:hover {
-                background: var(--accent-color);
-                border-color: var(--accent-color);
-            }
-
-            h1,
-            h2 {
-                color: var(--accent-color);
-            }
-
-            ul {
-                list-style-type: none;
-                padding: 0;
-                max-height: 150px;
-                overflow-y: auto;
-                color: var(--text-color);
-            }
-
-            li {
-                padding: 5px 0;
-                border-bottom: 1px solid var(--border-color);
-            }
-
-            /* Custom scrollbar styling */
-            /* For Webkit browsers */
-            ::-webkit-scrollbar {
-                width: 12px;
-            }
-
-            ::-webkit-scrollbar-track {
-                background: #000;
-            }
-
-            ::-webkit-scrollbar-thumb {
-                background-color: #444;
-                border-radius: 6px;
-                border: 3px solid #000;
-            }
-
-            /* For Firefox */
-            * {
-                scrollbar-width: thin;
-                scrollbar-color: #444 #000;
-            }
-
-            /* Saturday list items accent blue and normal style */
-            .saturday {
-                color: var(--accent-color);
-                font-style: normal;
-                font-weight: bold;
-            }
-
-            /* Button row styling */
-            .button-group {
-                display: flex;
-                gap: 5px;
-                align-items: center;
-                margin-bottom: 10px;
-            }
-            /* Header styling: logo button next to title */
             .header {
                 display: flex;
                 align-items: center;
                 gap: 12px;
+                margin-bottom: 12px;
+            }
+            .header h1 {
+                margin: 0;
+                font-size: 22px;
+            }
+            .icon-btn {
+                width: 42px;
+                height: 42px;
+                padding: 0;
+                margin: 0;
+                display: grid;
+                place-items: center;
+            }
+            .icon-btn img {
+                width: 100%;
+                height: 100%;
+                object-fit: contain;
+            }
+            #quickSync:hover,
+            #quickSync.active,
+            #fullSync.active {
+                background: #e0e0e0;
+                border-color: #e0e0e0;
+            }
+            #fullSync img {
+                width: 30px;
+                height: 30px;
+            }
+            .button-group {
+                display: grid;
+                grid-template-columns: repeat(3, 1fr);
+                gap: 6px;
                 margin-bottom: 10px;
             }
-            .header button {
-                width: 40px;
-                height: 40px;
-                padding: 0;
-                margin: 0;
-            }
-            .header button img {
-                width: 100%;
-                height: 100%;
-                object-fit: contain;
-            }
             .button-group button {
-                flex: 1;
-                width: auto;
-                height: 40px;
+                height: 42px;
+                width: 100%;
+                display: grid;
+                place-items: center;
                 padding: 0;
                 margin: 0;
             }
-            .button-group button img {
-                width: 100%;
-                height: 100%;
-                object-fit: contain;
+            .button-group svg {
+                width: 24px;
+                height: 24px;
+                fill: currentColor;
             }
-            .button-group button span.material-symbols-outlined {
-                display: block;
-                font-size: 24px;
-                line-height: 40px;
+            #status {
+                font-size: 12px;
+                color: var(--muted);
+                min-height: 16px;
+                margin-bottom: 8px;
+            }
+            #status.error {
+                color: var(--danger);
+            }
+            .progress {
+                height: 4px;
+                background: var(--border-color);
+                border-radius: 2px;
+                overflow: hidden;
+                margin-top: 4px;
+            }
+            .progress > div {
+                height: 100%;
+                width: 0;
+                background: var(--accent-color);
+                transition: width 0.25s;
+            }
+            .today {
+                background: var(--card-bg);
+                border: 1px solid var(--border-color);
+                border-radius: 8px;
+                padding: 10px 12px;
+                margin-bottom: 10px;
+                display: flex;
+                align-items: center;
+                gap: 10px;
+            }
+            .today .label {
+                font-size: 12px;
+                color: var(--muted);
+            }
+            .today .value {
+                font-size: 20px;
+                font-weight: 600;
+            }
+            .today a {
+                margin-left: auto;
+            }
+            .tiles {
+                display: grid;
+                grid-template-columns: repeat(3, 1fr);
+                gap: 6px;
+                margin-bottom: 10px;
+            }
+            .tile {
+                background: var(--card-bg);
+                border: 1px solid var(--border-color);
+                border-radius: 8px;
+                padding: 8px;
                 text-align: center;
-                width: 100%;
-                height: 100%;
             }
-
-            /* Highlight logo button white on hover */
-            #getData:hover {
-                background: #e0e0e0;
-                border-color: #e0e0e0;
+            .tile .value {
+                font-size: 18px;
+                font-weight: 600;
+                color: var(--accent-color);
             }
-
-            /* Keep getData white when collecting */
-            #getData.collecting {
-                background: #e0e0e0;
-                border-color: #e0e0e0;
+            .tile .label {
+                font-size: 11px;
+                color: var(--muted);
             }
-
-            /* Nudge sonic icon up and left to center it */
-            #SonicScraper img {
-                transform: translate(-2px, -2px);
+            #recent {
+                max-height: 180px;
             }
-
-            /* Make sonic button white when active */
-            #SonicScraper.active {
-                background: #e0e0e0;
-                border-color: #e0e0e0;
+            #recent li {
+                display: flex;
+                justify-content: space-between;
+                cursor: pointer;
+            }
+            #recent li:hover {
+                color: #fff;
+            }
+            #footer {
+                margin-top: 8px;
+                font-size: 12px;
+                color: var(--muted);
+                display: flex;
+                justify-content: space-between;
             }
         </style>
     </head>
 
     <body>
         <div class="header">
-            <button id="getData" title="Get Data">
-                <img src="assets/images/logo.png" alt="Get Data" />
+            <button id="quickSync" class="icon-btn" title="Sync recent solves">
+                <img src="assets/images/logo.png" alt="Sync recent solves" />
             </button>
             <h1>MiniMachine</h1>
         </div>
+
         <div class="button-group">
-            <button id="goToStatistics" title="Statistics">
-                <span class="material-symbols-outlined">analytics</span>
+            <button id="openStats" title="Statistics">
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M5 21q-.825 0-1.412-.587T3 19V5q0-.825.588-1.412T5 3h14q.825 0 1.413.588T21 5v14q0 .825-.587 1.413T19 21zm2-4h2v-7H7zm4 0h2V7h-2zm4 0h2v-4h-2z" />
+                </svg>
             </button>
-            <button id="goToLatestNull" title="Latest Unsolved">
-                <span class="material-symbols-outlined">crossword</span>
+            <button id="openUnsolved" title="Go to your latest unsolved Mini">
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M3 3h8v8H3zm2 2v4h4V5zm8-2h8v8h-8zm2 2v4h4V5zM3 13h8v8H3zm2 2v4h4v-4zm8-2h8v8h-8z" />
+                </svg>
             </button>
-            <button id="SonicScraper" title="Super Speed">
+            <button id="fullSync" class="icon-btn" title="Super Speed: sync your entire Mini history">
                 <img src="assets/images/sonic.png" alt="Super Speed" />
             </button>
         </div>
-        <ul id="puzzleList"></ul>
-        <div id="statistics"></div>
-        <script src="src/components/utils.js"></script>
+
+        <div id="status"></div>
+
+        <div class="today" id="today"></div>
+
+        <div class="tiles">
+            <div class="tile">
+                <div class="value" id="streak">0</div>
+                <div class="label">Streak</div>
+            </div>
+            <div class="tile">
+                <div class="value" id="best">—</div>
+                <div class="label">Best time</div>
+            </div>
+            <div class="tile">
+                <div class="value" id="avg30">—</div>
+                <div class="label">30-day avg</div>
+            </div>
+        </div>
+
+        <ul id="recent"></ul>
+
+        <div id="footer">
+            <span id="processed"></span>
+            <span id="lastSync"></span>
+        </div>
+
+        <script src="src/lib/dates.js"></script>
+        <script src="src/lib/store.js"></script>
+        <script src="src/lib/stats.js"></script>
         <script src="src/popup.js"></script>
     </body>
 </html>

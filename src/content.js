@@ -1,304 +1,372 @@
 // --- content.js ---
-// Utility: wait for an element's text (optional, used in scraping mode)
-// Removed local waitForTimerElement; using global one from utils.js
+// Runs on nytimes.com/crosswords pages. Syncs solve data through NYT's own
+// API (so it survives page redesigns), detects solves on Mini pages, and
+// adds a "Next unsolved" button and optional binge-mode auto-advance.
+(() => {
+    if (window.__miniMachineLoaded) return;
+    window.__miniMachineLoaded = true;
 
-// Helper: Remove any existing navigation button
-function removeNavButton() {
-    const existingBtn = document.getElementById("navBtn");
-    if (existingBtn) {
-        existingBtn.remove();
-    }
-}
+    const MM = globalThis.MM;
+    const alive = () => !!(chrome.runtime && chrome.runtime.id);
 
-var navObserver; // track the auto-nav observer
-var sonicActive = false; // guard to prevent multiple SonicScraper runs
+    // -----------------------------------------------------------------------
+    // Sync
 
-function resetModes() {
-    removeNavButton();
-    if (navObserver) {
-        navObserver.disconnect();
-        navObserver = null;
-    }
-    // any other cleanup (timers, intervals) can go here
-}
+    let syncAbort = null;
 
-// State 0: Auto-navigation functionality.
-function initAutoNavigation() {
-    resetModes();
-    // Only show navigation button on NYT Mini crossword pages
-    if (
-        !window.location.href.startsWith(
-            "https://www.nytimes.com/crosswords/game/mini"
-        )
-    ) {
-        return;
+    async function writeStatus(status) {
+        if (!alive()) return;
+        await MM.storageSet({ syncStatus: { ...status, updatedAt: Date.now() } });
     }
 
-    // Extract the date from the URL (YYYY/MM/DD)
-    const url = window.location.href;
-    const datePattern = /(\d{4})\/(\d{2})\/(\d{2})/;
-    const dateMatch = url.match(datePattern);
-    let currentDate;
-    let isBaseUrl = false;
-    if (dateMatch) {
-        currentDate = new Date(
-            `${dateMatch[1]}-${dateMatch[2]}-${dateMatch[3]}`
-        );
-    } else {
-        // Treat base URL (no date) as today's puzzle
-        currentDate = getPublishedPuzzleDate();
-        isBaseUrl = true;
-    }
-
-    // Create a navigation button and attach it to the page
-    const button = document.createElement("button");
-    button.id = "navBtn";
-    button.textContent = "Next Puzzle";
-    button.style.position = "fixed";
-    button.style.top = "10px";
-    button.style.right = "10px";
-    button.style.padding = "10px 20px";
-    button.style.backgroundColor = "#000";
-    button.style.color = "#fff";
-    button.style.border = "none";
-    button.style.borderRadius = "5px";
-    button.style.cursor = "pointer";
-    button.style.zIndex = "9999";
-
-    const closeBtn = document.createElement("span");
-    closeBtn.textContent = "×";
-    // style the close icon
-    closeBtn.style.position = "absolute";
-    closeBtn.style.top = "0";
-    closeBtn.style.right = "0";
-    closeBtn.style.transform = "translate(50%, -50%)";
-    closeBtn.style.width = "16px";
-    closeBtn.style.height = "16px";
-    closeBtn.style.lineHeight = "16px";
-    closeBtn.style.textAlign = "center";
-    closeBtn.style.padding = "0";
-    closeBtn.style.borderRadius = "50%";
-    closeBtn.style.backgroundColor = "rgba(0, 0, 0, 0.6)";
-    closeBtn.style.color = "#fff";
-    closeBtn.style.fontSize = "12px";
-    closeBtn.style.cursor = "pointer";
-    closeBtn.style.display = "none";
-    closeBtn.style.zIndex = "10000";
-    // ensure button container can show overflow
-    button.style.position = "fixed";
-    button.style.overflow = "visible";
-    button.appendChild(closeBtn);
-    button.addEventListener("mouseover", () => {
-        closeBtn.style.display = "block";
-    });
-    button.addEventListener("mouseout", () => {
-        closeBtn.style.display = "none";
-    });
-    closeBtn.addEventListener("click", (e) => {
-        e.stopPropagation();
-        button.style.display = "none";
-    });
-
-    chrome.storage.local.get({ puzzles: [] }, (data) => {
-        const puzzles = data.puzzles;
-        // Use shared helper to find the latest unsolved puzzle date
-        const latest = getLatestUnsolvedFromDate(puzzles, currentDate);
-        const [m, d, y] = latest.split("/");
-        const mm = String(m).padStart(2, "0");
-        const dd = String(d).padStart(2, "0");
-        const targetStr = `${y}/${mm}/${dd}`;
-        // Navigate to the computed last unsolved puzzle URL
-        let prevUrl;
-        if (isBaseUrl) {
-            prevUrl = `https://www.nytimes.com/crosswords/game/mini/${targetStr}`;
-        } else {
-            prevUrl = url.replace(datePattern, targetStr);
+    async function quickRange() {
+        const latest = MM.latestPuzzleDate();
+        const { lastSync } = await MM.storageGet("lastSync");
+        let start = MM.addDays(latest, lastSync ? -30 : -60);
+        if (lastSync && lastSync.end && lastSync.end < start) {
+            start = MM.addDays(lastSync.end, -3); // catch up on a long gap
         }
-        // set up click handler to navigate immediately to nearest unsolved
-        button.addEventListener("click", () => {
-            chrome.storage.local.get({ puzzles: [] }, (data) => {
-                const puzzles = data.puzzles;
-                const url = window.location.href;
-                const datePattern = /(\d{4})\/(\d{2})\/(\d{2})/;
-                const match = url.match(datePattern);
-                const pageDate = match
-                    ? new Date(
-                          parseInt(match[1], 10),
-                          parseInt(match[2], 10) - 1,
-                          parseInt(match[3], 10)
-                      )
-                    : getPublishedPuzzleDate();
-                const currentDateStr = `${
-                    pageDate.getMonth() + 1
-                }/${pageDate.getDate()}/${pageDate.getFullYear()}`;
-                const searchDate = new Date(pageDate);
-                searchDate.setDate(searchDate.getDate() - 1);
-                let nextDateStr = getLatestUnsolvedFromDate(
-                    puzzles,
-                    searchDate
-                );
-                if (nextDateStr === currentDateStr) {
-                    handleFallbackNavigation(pageDate, url, datePattern, false);
-                    return;
-                }
-                // Proceed with normal navigation logic
-                chrome.storage.local.set({ autoNavActive: true }, () => {
-                    startAutoNavigationLoop();
-                });
-            });
-        });
-        document.body.appendChild(button);
-        console.log("Navigation button added.");
-        // Always watch for any timer update to record solve time (treat '0:00' as null)
-        waitForTimerElement(
-            'button[aria-label="Timer Play Button"] .timer-count'
-        ).then((timeStr) => {
-            const recordedTime =
-                !timeStr || timeStr === "0:00" ? null : timeStr;
-            const dateStr = `${
-                currentDate.getMonth() + 1
-            }/${currentDate.getDate()}/${currentDate.getFullYear()}`;
-            chrome.storage.local.get({ puzzles: [] }, (data) => {
-                const puzzles = data.puzzles;
-                const idx = puzzles.findIndex((p) => p.date === dateStr);
-                if (idx > -1) puzzles[idx].time = recordedTime;
-                else puzzles.push({ date: dateStr, time: recordedTime });
-            });
-        });
-        // Observe the congrats modal and navigate on completion
-        observeSolveAndNavigate(currentDate, isBaseUrl);
-    });
-}
+        return [start, latest];
+    }
 
-// Constants and helpers for SonicScraper (from test.py)
-const V3_URL =
-    "https://www.nytimes.com/svc/crosswords/v3/36569100/puzzles.json";
-const V6_GAME = (id) =>
-    `https://www.nytimes.com/svc/crosswords/v6/game/${id}.json`;
-
-// State 2: SonicScraper mode function (rewritten with concurrency and correct parser)
-async function runSonicScraper() {
-    // prevent multiple concurrent scrapers
-    if (sonicActive) return;
-    sonicActive = true;
-
-    const startDate = "2014-08-21";
-    const endDate = new Date().toISOString().slice(0, 10);
-    const ranges = generateQuarters(startDate, endDate);
-    let metas = [];
-    // fetch metadata ranges sequentially
-    for (const [start, end] of ranges) {
+    async function runSync(kind, { silent = false } = {}) {
+        if (syncAbort) return;
+        syncAbort = new AbortController();
+        const [start, end] =
+            kind === "full" ? [MM.MINI_START, MM.latestPuzzleDate()] : await quickRange();
+        let lastWrite = 0;
         try {
-            // include publish_type and correct param names to match API
-            const params = new URLSearchParams({
-                publish_type: "mini",
-                date_start: start,
-                date_end: end,
+            if (!silent) await writeStatus({ running: true, kind, phase: "Starting", done: 0, total: 0 });
+            const res = await MM.syncRange(start, end, {
+                signal: syncAbort.signal,
+                onProgress: (p) => {
+                    if (silent) return;
+                    const now = Date.now();
+                    if (now - lastWrite < 250 && p.done < p.total) return;
+                    lastWrite = now;
+                    writeStatus({ running: true, kind, ...p });
+                },
             });
-            const resp = await fetch(`${V3_URL}?${params.toString()}`);
-            const json = await resp.json();
-            // API returns list under 'results'
-            metas = metas.concat(json.results || []);
+            await writeStatus({
+                running: false,
+                kind,
+                finished: true,
+                message: `Synced ${res.puzzles} puzzles · ${res.solved} solved`,
+            });
         } catch (e) {
-            console.error("Error fetching V3 metadata:", e);
+            const cancelled = e && e.code === "cancelled";
+            await writeStatus({
+                running: false,
+                kind,
+                cancelled,
+                error: cancelled ? null : e.message,
+                code: e.code || null,
+            });
+        } finally {
+            syncAbort = null;
+            if (alive()) MM.sendToBackground({ type: "syncFinished" }).catch(() => {});
         }
     }
 
-    // dedupe and sort metadata by puzzle_id
-    const byId = {};
-    metas.forEach((m) => {
-        const pid = m.puzzle_id || m.id;
-        byId[pid] = m;
-    });
-    const metaList = Object.values(byId).sort((a, b) =>
-        a.print_date.localeCompare(b.print_date)
-    );
+    async function maybeAutoSync() {
+        const settings = await MM.loadSettings();
+        if (!settings.autoSync) return;
+        const { lastSync, syncStatus } = await MM.storageGet(["lastSync", "syncStatus"]);
+        if (syncStatus && syncStatus.running) return;
+        if (lastSync && Date.now() - lastSync.at < 30 * 60 * 1000) return;
+        runSync("quick");
+    }
 
-    // fetch games with limited concurrency
-    const rows = [];
-    const concurrency = 10;
-    let idx = 0;
-    async function worker() {
-        while (idx < metaList.length && sonicActive) {
-            const m = metaList[idx++];
-            const pid = m.puzzle_id || m.id;
+    // -----------------------------------------------------------------------
+    // Navigation to unsolved puzzles
+
+    async function goToUnsolved(from) {
+        from = from || MM.latestPuzzleDate();
+        toast("Looking for your next unsolved Mini…");
+        let target;
+        try {
+            target = await MM.findUnsolved(from);
+        } catch (e) {
+            // Signed out / offline: fall back to what we have stored.
+            target = MM.findUnsolvedLocal(await MM.loadSolves(), from);
+            if (e.code === "auth") toast("Not signed in to NYT, so using saved data.", 2500);
+        }
+        if (!target) {
+            toast("You've solved every Mini ever. Legend! 🏆", 6000);
+            return { done: true };
+        }
+        const url = MM.miniUrl(target);
+        if (location.href.split(/[?#]/)[0] === url) {
+            toast("This is your latest unsolved Mini. Go get it!", 3000);
+        } else {
+            location.href = url;
+        }
+        return { target };
+    }
+
+    // -----------------------------------------------------------------------
+    // On-page UI (in a shadow root so NYT styles can't touch it)
+
+    let ui = null;
+    function getUI() {
+        if (ui && document.body.contains(ui.host)) return ui;
+        const host = document.createElement("div");
+        host.id = "minimachine-root";
+        host.style.cssText = "all: initial; position: fixed; z-index: 2147483000; right: 16px; bottom: 16px;";
+        const shadow = host.attachShadow({ mode: "open" });
+        shadow.innerHTML = `
+            <style>
+                :host { font-family: "Segoe UI", system-ui, sans-serif; }
+                .wrap { font-family: "Segoe UI", system-ui, -apple-system, sans-serif; display: flex; flex-direction: column; align-items: flex-end; gap: 8px; }
+                .toast {
+                    background: #121212; color: #e0e0e0; border: 1px solid #333;
+                    border-left: 3px solid #6493e6; border-radius: 8px;
+                    padding: 10px 14px; font-size: 14px; max-width: 320px;
+                    box-shadow: 0 4px 16px rgba(0,0,0,.35);
+                    display: flex; gap: 10px; align-items: center;
+                }
+                .toast button { margin-left: auto; }
+                button {
+                    font: inherit; font-size: 14px; cursor: pointer;
+                    background: #121212; color: #fff; border: 1px solid #333;
+                    border-radius: 999px; padding: 9px 16px;
+                    box-shadow: 0 4px 16px rgba(0,0,0,.35);
+                    transition: background .2s, border-color .2s;
+                }
+                button:hover { background: #6493e6; border-color: #6493e6; }
+                .next { position: relative; display: flex; align-items: center; gap: 8px; }
+                .next img { width: 18px; height: 18px; }
+                .close {
+                    position: absolute; top: -6px; right: -6px; width: 18px; height: 18px;
+                    padding: 0; border-radius: 50%; font-size: 12px; line-height: 16px;
+                    display: none; box-shadow: none;
+                }
+                .next:hover .close { display: block; }
+                .hidden { display: none !important; }
+            </style>
+            <div class="wrap">
+                <div class="toasts"></div>
+                <button class="next hidden" title="Jump to the next older Mini you haven't solved">
+                    <img alt="" src="${chrome.runtime.getURL("assets/images/logo.png")}">
+                    <span>Next unsolved ›</span>
+                    <span class="close" title="Hide">×</span>
+                </button>
+            </div>`;
+        document.body.appendChild(host);
+        ui = {
+            host,
+            toasts: shadow.querySelector(".toasts"),
+            next: shadow.querySelector(".next"),
+            close: shadow.querySelector(".close"),
+        };
+        return ui;
+    }
+
+    function toast(text, ms = 4000, action) {
+        const { toasts } = getUI();
+        toasts.textContent = "";
+        const el = document.createElement("div");
+        el.className = "toast";
+        const span = document.createElement("span");
+        span.textContent = text;
+        el.appendChild(span);
+        if (action) {
+            const b = document.createElement("button");
+            b.textContent = action.label;
+            b.addEventListener("click", () => {
+                el.remove();
+                action.onClick();
+            });
+            el.appendChild(b);
+        }
+        toasts.appendChild(el);
+        if (ms) setTimeout(() => el.remove(), ms);
+        return el;
+    }
+
+    // -----------------------------------------------------------------------
+    // Mini page: record the solve the moment it happens
+
+    let page = null; // { date, observer, solvedAtLoad, handled }
+
+    function visible(el) {
+        return !!(el && el.getClientRects().length);
+    }
+
+    // NYT has changed its congrats UI several times; look for any of them.
+    const CONGRATS_SELECTORS = [
+        '[class*="congrats" i]',
+        '[data-testid*="congrats" i]',
+        '[class*="victory" i]',
+        '[class*="success-modal" i]',
+    ].join(",");
+    const CONGRATS_TEXT = /congratulations|you solved|solved (?:the|today'?s) mini|you did it/i;
+
+    function findCongrats() {
+        for (const el of document.querySelectorAll(CONGRATS_SELECTORS)) {
+            if (visible(el)) return el;
+        }
+        for (const el of document.querySelectorAll('[role="dialog"], [class*="modal" i]')) {
+            if (visible(el) && CONGRATS_TEXT.test(el.textContent || "")) return el;
+        }
+        return null;
+    }
+
+    function timeFromPage(modal) {
+        const text = (modal && modal.textContent) || "";
+        const m =
+            text.match(/\bin\s+((?:\d+\s*(?:hours?|minutes?|seconds?)[\s,]*(?:and\s+)?)+)/i) ||
+            text.match(/\b(\d{1,2}:\d{2}(?::\d{2})?)\b/);
+        const fromModal = m ? MM.parseTime(m[1]) : null;
+        if (fromModal) return fromModal;
+        const timer = document.querySelector(
+            '.timer-count, [class*="timer" i] [class*="count" i], [aria-label*="timer" i]'
+        );
+        return timer ? MM.parseTime(timer.textContent) : null;
+    }
+
+    async function recordSolve(date, modal) {
+        // NYT saves the solve a moment after the modal appears; poll briefly.
+        for (let attempt = 0; attempt < 5; attempt++) {
+            await new Promise((r) => setTimeout(r, attempt ? 2000 : 1200));
             try {
-                // fetch full game data by puzzle_id
-                const resp = await fetch(V6_GAME(pid));
-                const data = await resp.json();
-                const stats = parseGameStats(data);
-                // convert print_date (YYYY-MM-DD) to M/D/YYYY
-                const [y, mm, dd] = m.print_date.split("-");
-                const dateStr = `${parseInt(mm)}/${parseInt(dd)}/${parseInt(
-                    y
-                )}`;
-                // store secondsSpent as time value
-                rows.push({ date: dateStr, time: stats.secondsSpent });
+                await MM.syncRange(date, date);
+                const solves = await MM.loadSolves();
+                if (MM.isSolved(solves[date])) return solves[date].sec;
             } catch (e) {
-                console.error("Error fetching game", m.id, e);
+                if (e.code === "auth" || e.code === "cancelled") break;
             }
         }
+        const sec = timeFromPage(modal);
+        if (sec) await MM.mergeSolves({ [date]: { sec, src: "page" } });
+        return sec;
     }
-    // launch workers
-    await Promise.all(Array(concurrency).fill().map(worker));
 
-    // merge rows into existing puzzles, ensuring unique by date
-    chrome.storage.local.get({ puzzles: [] }, (data) => {
-        const existing = data.puzzles;
-        rows.forEach((r) => {
-            const i = existing.findIndex((p) => p.date === r.date);
-            if (i >= 0) existing[i].time = r.time;
-            else existing.push(r);
+    async function onSolved(modal) {
+        if (!page || page.handled) return;
+        page.handled = true;
+        const date = page.date;
+        const sec = await recordSolve(date, modal);
+        const settings = await MM.loadSettings();
+        const msg = sec
+            ? `Saved: ${MM.prettyDate(date)} in ${MM.formatSeconds(sec)}`
+            : "Solved! (Couldn't read the time; it'll sync later.)";
+        if (settings.autoAdvance && !page.solvedAtLoad) {
+            let cancelled = false;
+            toast(`${msg}. Next unsolved in 4s…`, 4500, {
+                label: "Stay",
+                onClick: () => (cancelled = true),
+            });
+            setTimeout(() => {
+                if (!cancelled && page && page.date === date) goToUnsolved(MM.addDays(date, -1));
+            }, 4000);
+        } else {
+            toast(msg, 6000, {
+                label: "Next ›",
+                onClick: () => goToUnsolved(MM.addDays(date, -1)),
+            });
+        }
+    }
+
+    async function initMiniPage() {
+        teardownMiniPage();
+        const date = MM.dateFromMiniUrl(location.href);
+        if (!date || date < MM.MINI_START) return;
+        page = { date, observer: null, solvedAtLoad: false, handled: false };
+        const current = page;
+
+        const settings = await MM.loadSettings();
+        if (settings.showNextButton) {
+            const { next, close } = getUI();
+            next.classList.remove("hidden");
+            next.onclick = () => goToUnsolved(MM.addDays(date, -1));
+            close.onclick = (e) => {
+                e.stopPropagation();
+                next.classList.add("hidden");
+            };
+        }
+
+        // Was it already solved when we arrived? (Don't auto-advance away
+        // from a puzzle someone is just reviewing.)
+        try {
+            await MM.syncRange(date, date);
+        } catch (e) {
+            /* signed out or offline; detection below still works */
+        }
+        if (page !== current) return;
+        const solves = await MM.loadSolves();
+        current.solvedAtLoad = MM.isSolved(solves[date]);
+        if (current.solvedAtLoad && findCongrats()) current.handled = true;
+
+        let pending = false;
+        current.observer = new MutationObserver(() => {
+            if (pending || current.handled) return;
+            pending = true;
+            setTimeout(() => {
+                pending = false;
+                const modal = findCongrats();
+                if (modal && page === current) onSolved(modal);
+            }, 400);
         });
-        chrome.storage.local.set({ puzzles: existing }, () => {
-            sonicActive = false;
+        current.observer.observe(document.body, {
+            childList: true,
+            subtree: true,
+            attributes: true,
+            attributeFilter: ["class", "style", "aria-hidden"],
         });
+    }
+
+    function teardownMiniPage() {
+        if (page && page.observer) page.observer.disconnect();
+        page = null;
+        if (ui) ui.next.classList.add("hidden");
+    }
+
+    // NYT navigates client-side in places; re-init when the URL changes.
+    let lastHref = location.href;
+    setInterval(() => {
+        if (!alive()) return;
+        if (location.href !== lastHref) {
+            lastHref = location.href;
+            initMiniPage();
+        }
+    }, 1000);
+
+    // -----------------------------------------------------------------------
+    // Messages from popup / background
+
+    chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+        switch (msg && msg.action) {
+            case "ping":
+                sendResponse({ pong: true });
+                return false;
+            case "sync":
+                runSync(msg.kind);
+                sendResponse({ started: true });
+                return false;
+            case "cancelSync":
+                if (syncAbort) syncAbort.abort();
+                sendResponse({ ok: true });
+                return false;
+            case "goToUnsolved":
+                goToUnsolved(msg.from).then(sendResponse, (e) =>
+                    sendResponse({ error: e.message })
+                );
+                return true;
+        }
+        return false;
     });
-}
 
-// Listen for messages from the popup
-chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
-    console.log("Content.js onMessage:", message);
-    if (message.action === "showNavButton") {
-        resetModes();
-        initAutoNavigation();
-        return;
-    }
-    if (message.action === "navigateCrossword") {
-        console.log(
-            "Popup requested crossword navigation: starting crossword navigation loop"
-        );
-        chrome.storage.local.set({ autoNavActive: true }, () => {
-            // Use shared helper in utils.js
-            navigateCrossword();
-        });
-        return;
-    }
-    if (message.action === "updateMode") {
-        if (message.mode === 2) {
-            runSonicScraper();
-        } else {
-            // stop any ongoing SonicScraper
-            sonicActive = false;
+    chrome.storage.onChanged.addListener((changes, area) => {
+        if (area === "local" && changes.settings && alive()) {
+            const o = changes.settings.oldValue || {};
+            const n = changes.settings.newValue || {};
+            if (o.showNextButton !== n.showNextButton) initMiniPage();
         }
-    }
-    if (message.mode === 2) {
-        runSonicScraper();
-    } else {
-        initAutoNavigation();
-    }
-});
+    });
 
-// On initial load: choose mode or resume auto-navigation
-chrome.storage.local.get({ mode: 0, autoNavActive: false }, (data) => {
-    if (data.mode === 2) {
-        runSonicScraper();
-    } else {
-        if (data.autoNavActive) {
-            resetModes();
-            startAutoNavigationLoop();
-        } else {
-            initAutoNavigation();
-        }
+    if (window.top === window) {
+        initMiniPage();
+        maybeAutoSync();
     }
-});
+})();

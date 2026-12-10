@@ -1,25 +1,40 @@
 {
     "manifest_version": 3,
     "name": "MiniMachine",
-    "version": "2.0",
-    "description": "Auto-navigates, extracts puzzle times, and computes statistics for NYT mini crossword puzzles.",
+    "version": "3.0.0",
+    "description": "Syncs your NYT Mini crossword solve times, tracks streaks and personal bests, and finds your next unsolved puzzle.",
     "icons": {
         "16": "assets/images/logo.png",
         "48": "assets/images/logo.png",
         "128": "assets/images/logo.png"
     },
-    "permissions": ["storage", "tabs", "scripting"],
+    "permissions": ["storage", "tabs", "scripting", "alarms", "notifications"],
     "host_permissions": ["https://www.nytimes.com/*"],
     "background": {
         "service_worker": "src/background.js"
     },
     "action": {
-        "default_popup": "popup.html"
+        "default_popup": "popup.html",
+        "default_title": "MiniMachine"
     },
+    "options_page": "statistics.html",
     "content_scripts": [
         {
-            "matches": ["https://www.nytimes.com/crosswords/*"],
-            "js": ["src/components/utils.js", "src/content.js"]
+            "matches": ["https://www.nytimes.com/crosswords*"],
+            "js": [
+                "src/lib/dates.js",
+                "src/lib/store.js",
+                "src/lib/nyt.js",
+                "src/lib/sync.js",
+                "src/content.js"
+            ],
+            "run_at": "document_idle"
+        }
+    ],
+    "web_accessible_resources": [
+        {
+            "resources": ["assets/images/logo.png"],
+            "matches": ["https://www.nytimes.com/*"]
         }
     ]
 }

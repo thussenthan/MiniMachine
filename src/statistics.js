@@ -1,970 +1,731 @@
 // --- statistics.js ---
 document.addEventListener("DOMContentLoaded", () => {
-    const ACCENT_COLOR =
-        getComputedStyle(document.documentElement)
-            .getPropertyValue("--accent-color")
-            .trim() || "#6493E6"; // accent color constant
-    const clearDataButton = document.getElementById("clearData");
-    const exportCSVButton = document.getElementById("exportCSV");
-    const puzzleList = document.getElementById("puzzleList");
-    const inlineStatsEl = document.getElementById("inlineStats");
+    const MM = globalThis.MM;
+    const $ = (id) => document.getElementById(id);
+    const ACCENT =
+        getComputedStyle(document.documentElement).getPropertyValue("--accent-color").trim() ||
+        "#6493e6";
+    const GOLD = "#e6b800";
+    const GRID = "rgba(255,255,255,0.15)";
+    const PERIODS = [
+        { key: "7", days: 7, label: "last 7 days" },
+        { key: "30", days: 30, label: "last 30 days" },
+        { key: "365", days: 365, label: "last year" },
+        { key: "All", days: Infinity, label: "all time" },
+    ];
 
-    // Helper: Computes summary statistics and prepares chart data for puzzle times.
-    function computePuzzleStatistics(
-        puzzles,
-        totalPossiblePuzzles,
-        lineChartId,
-        histogramChartId
-    ) {
-        // 1. Compute percentage of completed puzzles.
-        const completedPercentage =
-            (puzzles.filter((p) => timeToSeconds(p.time) !== null).length /
-                totalPossiblePuzzles) *
-            100;
-        // 2. Collect all puzzle times (in seconds) in an array and filter out any null values/entries.
-        const times = puzzles
-            .map((p) => timeToSeconds(p.time))
-            .filter((t) => t !== null);
-        if (times.length === 0) {
-            console.log(
-                "No valid puzzle times available to compute statistics."
-            );
-            return {
-                completedPercentage: completedPercentage,
-                mean: null,
-                stdDev: null,
-                median: null,
-                mode: null,
-                minTime: null,
-                lineChartData: null,
-                histogramData: null,
-            };
+    $("year").textContent =
+        new Date().getFullYear() > 2025 ? `2025–${new Date().getFullYear()}` : "2025";
+
+    if (typeof Chart !== "undefined") {
+        Chart.defaults.color = "#e0e0e0";
+        Chart.defaults.borderColor = GRID;
+        Chart.defaults.font.family = '"Segoe UI", system-ui, sans-serif';
+        Chart.defaults.maintainAspectRatio = false;
+    }
+
+    // ---------------------------------------------------------------- helpers
+
+    function el(tag, props = {}, ...children) {
+        const node = document.createElement(tag);
+        for (const [k, v] of Object.entries(props)) {
+            if (k === "class") node.className = v;
+            else if (k === "style") node.style.cssText = v;
+            else if (k.startsWith("on")) node.addEventListener(k.slice(2), v);
+            else node.setAttribute(k, v);
         }
-        // Compute minTime for fastest time display
-        const minTime = Math.min(...times);
-        // 3. Compute Mean.
-        const sum = times.reduce((acc, t) => acc + t, 0);
-        const mean = sum / times.length;
-        // 4. Compute Standard Deviation.
-        const variance =
-            times.reduce((acc, t) => acc + Math.pow(t - mean, 2), 0) /
-            times.length;
-        const stdDev = Math.sqrt(variance);
-        // 5. Compute Median.
-        const sortedTimes = [...times].sort((a, b) => a - b);
-        let median;
-        const midIndex = Math.floor(sortedTimes.length / 2);
-        if (sortedTimes.length % 2 === 0) {
-            median = (sortedTimes[midIndex - 1] + sortedTimes[midIndex]) / 2;
-        } else {
-            median = sortedTimes[midIndex];
+        for (const c of children.flat()) {
+            if (c == null || c === false) continue;
+            node.append(c instanceof Node ? c : String(c));
         }
-        // 6. Compute Mode (the most frequently occurring time, if there is one).
-        const frequency = {};
-        times.forEach((t) => {
-            frequency[t] = (frequency[t] || 0) + 1;
-        });
-        let mode = null;
-        let maxFreq = 0;
-        Object.keys(frequency).forEach((t) => {
-            if (frequency[t] > maxFreq) {
-                maxFreq = frequency[t];
-                mode = Number(t);
-            }
-        });
-        // 7. Prepare data for the line chart (plot of puzzle times over chronological time).
-        // Sort the puzzles by date.
-        const sortedPuzzles = [...puzzles].sort(
-            (a, b) => new Date(a.date) - new Date(b.date)
+        return node;
+    }
+
+    const fmt = MM.formatSeconds;
+    const puzzleLink = (date, text) =>
+        el("a", { href: MM.miniUrl(date), target: "_blank", rel: "noopener noreferrer" }, text);
+
+    function starMark(r) {
+        if (!r.star) return null;
+        return el(
+            "span",
+            { class: `star-${r.star}`, title: r.star === "gold" ? "Gold star" : "Blue star" },
+            " ★"
         );
-        const lineLabels = sortedPuzzles.map((p) => p.date);
-        const lineData = sortedPuzzles.map((p) => timeToSeconds(p.time));
+    }
 
-        // Prepare point background colors for Saturday and non-Saturday data points
-        const pointBgColors = sortedPuzzles.map((p) =>
-            new Date(p.date).getDay() === 6 ? ACCENT_COLOR : "#ffffff"
+    function download(filename, text, type) {
+        const url = URL.createObjectURL(new Blob([text], { type }));
+        const a = el("a", { href: url, download: filename });
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+    }
+
+    // ---------------------------------------------------------------- state
+
+    let state = { solves: {}, settings: { ...MM.DEFAULT_SETTINGS } };
+
+    async function load() {
+        const [solves, settings] = await Promise.all([MM.loadSolves(), MM.loadSettings()]);
+        state = { solves, settings };
+        render();
+    }
+
+    // ---------------------------------------------------------------- render
+
+    function render() {
+        const today = MM.latestPuzzleDate();
+        const all = MM.toList(state.solves);
+        const timed = all.filter(
+            (r) => r.sec != null && !(state.settings.excludeAssisted && r.help)
         );
+        const solvedDates = all.filter((r) => MM.isSolved(r)).map((r) => r.date);
 
-        // Compute trend line data using linear regression on the index values
-        let trendLineData = [];
-        if (lineData.length > 1) {
-            const n = lineData.length;
-            let sumX = 0,
-                sumY = 0;
-            for (let i = 0; i < n; i++) {
-                sumX += i;
-                sumY += lineData[i];
-            }
-            const meanX = sumX / n,
-                meanY = sumY / n;
-            let num = 0,
-                den = 0;
-            for (let i = 0; i < n; i++) {
-                num += (i - meanX) * (lineData[i] - meanY);
-                den += Math.pow(i - meanX, 2);
-            }
-            const slope = num / den;
-            const intercept = meanY - slope * meanX;
-            trendLineData = lineData.map((_, i) => intercept + slope * i);
-        } else {
-            trendLineData = lineData.slice();
+        renderHeader(timed, solvedDates, today);
+        renderBanner(all);
+        for (const p of PERIODS) {
+            const group = MM.inLastDays(timed, p.days, today);
+            renderList(p, group);
+            renderStats(p, group, today);
+            renderLineChart(`line${p.key}`, group);
+            renderHistogram(`hist${p.key}`, group.map((r) => r.sec));
         }
+        renderReminder(timed, today);
+        renderHeatmap(timed, today);
+        renderWeekday(timed);
+        renderMonthly(timed);
+        renderBests(timed, all);
+        renderTable(all);
+        renderSettings();
+    }
 
-        // 8. Prepare histogram data.
-        // Define number of bins (for example, 10) and compute bin width.
-        const binCount = 10;
-        const minTimeHistogram = Math.min(...times);
-        const maxTime = Math.max(...times);
-        const binWidth = (maxTime - minTimeHistogram) / binCount;
-        const histogramBins = new Array(binCount).fill(0);
-        times.forEach((t) => {
-            let binIndex = Math.floor((t - minTimeHistogram) / binWidth);
-            if (binIndex === binCount) binIndex = binCount - 1; // Handle t equal to maxTime edge case.
-            histogramBins[binIndex]++;
-        });
-        // Create labels for each bin.
-        const histogramLabels = [];
-        for (let i = 0; i < binCount; i++) {
-            const lower = Math.round(minTimeHistogram + i * binWidth);
-            const upper = Math.round(minTimeHistogram + (i + 1) * binWidth);
-            histogramLabels.push(`${lower}-${upper}`);
-        }
-        // 9. Optional: Render the charts if canvas element/container IDs are provided and Chart.js is available and loaded.
-        if (lineChartId && typeof Chart !== "undefined") {
-            const ctxLine = document
-                .getElementById(lineChartId)
-                ?.getContext("2d");
-            if (ctxLine) {
-                // destroy previous instance if exists
-                const prevLine = Chart.getChart(lineChartId);
-                if (prevLine) prevLine.destroy();
+    function renderHeader(timed, solvedDates, today) {
+        const total = MM.totalPuzzlesSince();
+        const st = MM.streaks(solvedDates, today);
+        const s = MM.summarize(timed.map((r) => r.sec));
+        const sat = MM.summarize(timed.filter((r) => MM.isSaturday(r.date)).map((r) => r.sec));
+        const chip = (label, value, title) =>
+            el("span", { class: "chip", title: title || "" }, `${label} `, el("b", {}, value));
 
-                const lineChart = new Chart(ctxLine, {
-                    type: "line",
-                    data: {
-                        labels: lineLabels,
-                        datasets: [
-                            {
-                                label: "Time (sec)",
-                                data: lineData,
-                                fill: false,
-                                borderColor: "#4C4C4C", // line color (updated) // changed from "#1f77b4"
-                                backgroundColor: "#ffffff", // default point color for non-Saturday, changed from "#aec7e8"
-                                pointBackgroundColor: pointBgColors, // per-point background colors
-                                pointBorderColor: "#4C4C4C", // Use updated line color for point borders // changed from "#1f77b4"
-                                pointHoverRadius: 4,
-                                order: 2,
-                            },
-                            {
-                                label: "Trend Line",
-                                data: trendLineData,
-                                fill: false,
-                                borderColor: "#17becf", // updated trendline to teal // changed from "#ff7f0e" and "Tomato"
-                                backgroundColor: "#17becf", // updated trendline to teal // changed from "#ff7f0e" and "Tomato"
-                                pointRadius: 0,
-                                order: 1,
-                            },
-                        ],
-                    },
-                    options: {
-                        scales: {
-                            x: {
-                                title: {
-                                    display: false,
-                                    text: "",
-                                    color: "#fff",
-                                },
-                                grid: { color: "rgba(255,255,255,0.2)" },
-                                ticks: { color: "#fff" },
-                            },
-                            y: {
-                                title: {
-                                    display: true,
-                                    text: "Time (sec)",
-                                    color: "#fff",
-                                },
-                                grid: { color: "rgba(255,255,255,0.2)" },
-                                ticks: { color: "#fff" },
-                            },
-                        },
-                        plugins: {
-                            legend: { display: false },
-                            tooltip: {
-                                filter: function (tooltipItem) {
-                                    return (
-                                        tooltipItem.dataset.label !==
-                                        "Trend Line"
-                                    );
-                                },
-                            },
-                            zoom: {
-                                pan: {
-                                    enabled: true,
-                                    mode: "x", // allow panning in the x-direction
-                                },
-                            },
-                        },
-                    },
-                });
-                ctxLine.canvas.addEventListener("click", () => {
-                    zoomChart(
-                        "line",
-                        {
-                            labels: lineLabels,
-                            datasets: [
-                                {
-                                    label: "Time (sec)",
-                                    data: lineData,
-                                    fill: false,
-                                    borderColor: "#4C4C4C", // updated to neutral gray // changed from "#1f77b4"
-                                    backgroundColor: "#ffffff", // changed from "#aec7e8" and "DodgerBlue"
-                                    pointBackgroundColor: pointBgColors, // per-point background colors
-                                    pointBorderColor: "#4C4C4C", // Use updated line color for point borders in zoomed chart // changed from "#1f77b4"
-                                    pointRadius: 4,
-                                    pointHoverRadius: 6,
-                                    order: 2,
-                                },
-                                {
-                                    label: "Trend Line",
-                                    data: trendLineData,
-                                    fill: false,
-                                    borderColor: "#17becf", // updated trendline to teal // changed from "#ff7f0e" and "Tomato"
-                                    backgroundColor: "#17becf", // updated trendline to teal // changed from "#ff7f0e" and "Tomato"
-                                    pointRadius: 0,
-                                    order: 1,
-                                },
-                            ],
-                        },
-                        {
-                            scales: {
-                                x: {
-                                    title: {
-                                        display: false,
-                                        text: "",
-                                        color: "#fff",
-                                    },
-                                    grid: { color: "rgba(255,255,255,0.2)" },
-                                    ticks: { color: "#fff" },
-                                },
-                                y: {
-                                    title: {
-                                        display: true,
-                                        text: "Time (sec)",
-                                        color: "#fff",
-                                    },
-                                    grid: { color: "rgba(255,255,255,0.2)" },
-                                    ticks: { color: "#fff" },
-                                },
-                            },
-                            plugins: {
-                                legend: { display: false },
-                                tooltip: {
-                                    filter: function (tooltipItem) {
-                                        return (
-                                            tooltipItem.dataset.label !==
-                                            "Trend Line"
-                                        );
-                                    },
-                                },
-                            },
-                        }
-                    );
-                });
-            }
-        }
-        if (histogramChartId && typeof Chart !== "undefined") {
-            const ctxHist = document
-                .getElementById(histogramChartId)
-                ?.getContext("2d");
-            if (ctxHist) {
-                // destroy previous instance if exists
-                const prevHist = Chart.getChart(histogramChartId);
-                if (prevHist) prevHist.destroy();
+        const latest = solvedDates.length ? solvedDates[solvedDates.length - 1] : null;
+        const streakChip = st.current
+            ? chip("Streak", `${st.current} day${st.current > 1 ? "s" : ""}`)
+            : latest
+            ? el("span", { class: "chip" }, "Latest ", el("b", {}, puzzleLink(latest, MM.toUSDate(latest))))
+            : chip("Streak", "0");
 
-                new Chart(ctxHist, {
-                    type: "bar",
-                    data: {
-                        labels: histogramLabels,
-                        datasets: [
-                            {
-                                label: "Frequency",
-                                data: histogramBins,
-                                backgroundColor: ACCENT_COLOR, // replaced hard-coded accent
-                                borderColor: ACCENT_COLOR, // replaced hard-coded accent
-                            },
-                        ],
-                    },
-                    options: {
-                        scales: {
-                            x: {
-                                title: {
-                                    display: true,
-                                    text: "Puzzle Time Bins (sec)",
-                                    color: "#fff",
-                                },
-                                grid: { color: "rgba(255,255,255,0.2)" },
-                                ticks: { color: "#fff" },
-                            },
-                            y: {
-                                title: {
-                                    display: true,
-                                    text: "Frequency",
-                                    color: "#fff",
-                                },
-                                grid: { color: "rgba(255,255,255,0.2)" },
-                                ticks: { color: "#fff" },
-                            },
-                        },
-                        plugins: { legend: { display: false } },
-                    },
-                });
-                ctxHist.canvas.addEventListener("click", () => {
-                    zoomChart(
-                        "bar",
-                        {
-                            labels: histogramLabels,
-                            datasets: [
-                                {
-                                    label: "Frequency",
-                                    data: histogramBins,
-                                    backgroundColor: "#2ca02c", // changed from "ForestGreen"
-                                    borderColor: "#2ca02c", // changed from "ForestGreen"
-                                },
-                            ],
-                        },
-                        {
-                            scales: {
-                                x: {
-                                    title: {
-                                        display: true,
-                                        text: "Puzzle Time Bins (sec)",
-                                        color: "#fff",
-                                    },
-                                    grid: { color: "rgba(255,255,255,0.2)" },
-                                    ticks: { color: "#fff" },
-                                },
-                                y: {
-                                    title: {
-                                        display: true,
-                                        text: "Frequency",
-                                        color: "#fff",
-                                    },
-                                    grid: { color: "rgba(255,255,255,0.2)" },
-                                    ticks: { color: "#fff" },
-                                },
-                            },
-                            plugins: { legend: { display: false } },
-                        }
-                    );
-                });
-            }
+        $("inlineStats").replaceChildren(
+            chip(
+                "Solved",
+                `${solvedDates.length} (${((100 * solvedDates.length) / total).toFixed(1)}%)`,
+                `${solvedDates.length} of ${total} Minis since ${MM.toUSDate(MM.MINI_START)}`
+            ),
+            streakChip,
+            chip(
+                "Longest",
+                `${st.longest}`,
+                st.longestStart ? `${MM.toUSDate(st.longestStart)} – ${MM.toUSDate(st.longestEnd)}` : ""
+            ),
+            chip("Best", s ? fmt(s.min) : "N/A"),
+            chip("Best Sat", sat ? fmt(sat.min) : "N/A"),
+            chip("Avg", s ? fmt(s.mean) : "N/A")
+        );
+    }
+
+    function renderBanner(all) {
+        const banner = $("banner");
+        if (all.length) {
+            banner.style.display = "none";
+            return;
         }
-        // 10. Return all computed statistics and chart data.
+        banner.style.display = "block";
+        banner.replaceChildren(
+            "No data yet. Open the MiniMachine popup and click the robot to sync your recent solves, ",
+            "or Sonic to pull your entire Mini history from NYT. You'll need to be signed in on nytimes.com."
+        );
+    }
+
+    function renderList(p, group) {
+        const list = $(`list${p.key}`);
+        const sorted = [...group].sort((a, b) => a.sec - b.sec || (a.date < b.date ? 1 : -1));
+        if (!sorted.length) {
+            list.replaceChildren(el("li", {}, `No solves in the ${p.label}.`));
+            return;
+        }
+        // Thousands of rows are fine, but cap the DOM for huge histories.
+        const shown = sorted.slice(0, 1000);
+        list.replaceChildren(
+            ...[...shown.map((r, i) =>
+                el(
+                    "li",
+                    { class: MM.isSaturday(r.date) ? "saturday" : "" },
+                    el("span", {}, `${i + 1}. `, puzzleLink(r.date, MM.prettyDate(r.date))),
+                    el("span", {}, fmt(r.sec), starMark(r))
+                )
+            ),
+            sorted.length > shown.length
+                ? el("li", {}, `…and ${sorted.length - shown.length} more`)
+                : null].filter(Boolean)
+        );
+    }
+
+    function statsBlock(heading, group, possible, isSat) {
+        const s = MM.summarize(group.map((r) => r.sec));
+        const title = el("h3", { class: isSat ? "saturday" : "" }, heading);
+        if (!s) return [title, el("ul", { class: "stats" }, el("li", {}, "No solves yet."))];
+        const row = (k, v) => el("li", {}, el("span", {}, k), el("span", {}, v));
+        const gold = group.filter((r) => r.star === "gold").length;
+        return [
+            title,
+            el(
+                "ul",
+                { class: "stats" },
+                row("Solved", `${s.count} / ${possible} (${((100 * s.count) / Math.max(1, possible)).toFixed(1)}%)`),
+                row("Fastest", fmt(s.min)),
+                row("Average", fmt(s.mean)),
+                row("Median", fmt(s.median)),
+                row("Std. deviation", fmt(s.stdDev)),
+                row("Most common", fmt(s.mode)),
+                row("Slowest", fmt(s.max)),
+                gold ? row("Gold stars", `${gold}`) : null
+            ),
+        ];
+    }
+
+    function renderStats(p, group, today) {
+        const sat = group.filter((r) => MM.isSaturday(r.date));
+        const non = group.filter((r) => !MM.isSaturday(r.date));
+        const possible = (s) => MM.possibleInLastDays(p.days, today, s);
+        $(`stats${p.key}`).replaceChildren(
+            ...statsBlock("Mon–Fri & Sun", non, possible(false), false),
+            ...statsBlock("Saturday (7×7)", sat, possible(true), true),
+            ...statsBlock("All Puzzles", group, possible(null), false)
+        );
+    }
+
+    function renderReminder(timed, today) {
+        const box = $("reminder");
+        const week = MM.inLastDays(timed, 7, today);
+        if (week.length >= 7) {
+            box.replaceChildren();
+            return;
+        }
+        const target = MM.findUnsolvedLocal(state.solves, today);
+        box.replaceChildren(
+            el(
+                "div",
+                { class: "reminder" },
+                "Alright, you cheeky chappie: time to hop to it! Grab your cuppa, give those New York Times mini puzzles a go, and remember: ",
+                el("i", {}, '"If you\'re going through hell, keep going."'),
+                el("br"),
+                "Now, show those puzzles who's boss!",
+                el("br"),
+                el("br"),
+                "Blimey, get started already ",
+                target ? puzzleLink(target, "here") : "here",
+                " mate!"
+            )
+        );
+    }
+
+    // ------------------------------------------------------------- charts
+
+    const zoomable = new Map(); // canvas id -> () => config
+
+    function chartFor(id, config) {
+        const canvas = $(id);
+        if (!canvas || typeof Chart === "undefined") return;
+        const prev = Chart.getChart(canvas);
+        if (prev) prev.destroy();
+        new Chart(canvas, config());
+        zoomable.set(id, config);
+    }
+
+    function timeAxis(title = "Time") {
         return {
-            completedPercentage,
-            mean,
-            stdDev,
-            median,
-            mode,
-            minTime,
-            lineChartData: { labels: lineLabels, data: lineData },
-            histogramData: {
-                labels: histogramLabels,
-                data: histogramBins,
-                binWidth,
-                minTime: minTimeHistogram,
+            title: { display: true, text: title },
+            ticks: { callback: (v) => fmt(v) },
+            grid: { color: GRID },
+            beginAtZero: false,
+        };
+    }
+
+    function lineConfig(group) {
+        const labels = group.map((r) => MM.toUSDate(r.date));
+        const data = group.map((r) => r.sec);
+        const dense = group.length > 120;
+        const windowSize = group.length > 365 ? 30 : 7;
+        return () => ({
+            type: "line",
+            data: {
+                labels,
+                datasets: [
+                    {
+                        label: "Solve time",
+                        data,
+                        borderColor: "#4c4c4c",
+                        borderWidth: dense ? 0 : 1.5,
+                        pointBackgroundColor: group.map((r) =>
+                            MM.isSaturday(r.date) ? ACCENT : "#ffffff"
+                        ),
+                        pointBorderColor: "#4c4c4c",
+                        pointRadius: dense ? 1.5 : 3,
+                        pointHoverRadius: 5,
+                        showLine: !dense,
+                        order: 3,
+                    },
+                    {
+                        label: `${windowSize}-solve average`,
+                        data: MM.rollingMean(data, windowSize),
+                        borderColor: GOLD,
+                        borderWidth: 2,
+                        pointRadius: 0,
+                        hidden: group.length < windowSize,
+                        order: 2,
+                    },
+                    {
+                        label: "Trend",
+                        data: MM.linearTrend(data),
+                        borderColor: "#17becf",
+                        borderWidth: 2,
+                        borderDash: [6, 4],
+                        pointRadius: 0,
+                        order: 1,
+                    },
+                ],
+            },
+            options: {
+                animation: dense ? false : undefined,
+                interaction: { mode: "nearest", intersect: false, axis: "x" },
+                scales: {
+                    x: { ticks: { maxTicksLimit: 6, maxRotation: 0 }, grid: { color: GRID } },
+                    y: timeAxis(),
+                },
+                plugins: {
+                    legend: { display: false },
+                    tooltip: {
+                        callbacks: {
+                            label: (ctx) => {
+                                const r = group[ctx.dataIndex];
+                                if (ctx.datasetIndex === 0)
+                                    return `${MM.WEEKDAYS[MM.weekday(r.date)]} · ${fmt(ctx.raw)}${
+                                        r.star === "gold" ? " ★" : ""
+                                    }`;
+                                return `${ctx.dataset.label}: ${fmt(ctx.raw)}`;
+                            },
+                        },
+                    },
+                },
+                onClick: (evt, els, chart) => {
+                    // Shift-click a point to open that puzzle.
+                    const hit = els.find((e) => e.datasetIndex === 0);
+                    if (hit && evt.native && evt.native.shiftKey)
+                        window.open(MM.miniUrl(group[hit.index].date), "_blank");
+                },
+            },
+        });
+    }
+
+    function renderLineChart(id, group) {
+        if (!group.length) return clearChart(id, "No solves yet");
+        chartFor(id, lineConfig(group));
+    }
+
+    function renderHistogram(id, times) {
+        if (!times.length) return clearChart(id, "");
+        const h = MM.histogram(times);
+        chartFor(id, () => ({
+            type: "bar",
+            data: {
+                labels: h.labels,
+                datasets: [{ label: "Solves", data: h.counts, backgroundColor: ACCENT, borderRadius: 3 }],
+            },
+            options: {
+                scales: {
+                    x: { title: { display: true, text: "Solve time" }, ticks: { maxRotation: 45 }, grid: { display: false } },
+                    y: { title: { display: true, text: "Solves" }, ticks: { precision: 0 }, grid: { color: GRID } },
+                },
+                plugins: { legend: { display: false } },
+            },
+        }));
+    }
+
+    function clearChart(id, text) {
+        const canvas = $(id);
+        const prev = typeof Chart !== "undefined" && Chart.getChart(canvas);
+        if (prev) prev.destroy();
+        zoomable.delete(id);
+        const ctx = canvas.getContext("2d");
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        if (text) {
+            ctx.fillStyle = "#777";
+            ctx.font = "14px Segoe UI, sans-serif";
+            ctx.textAlign = "center";
+            ctx.fillText(text, canvas.width / 2, canvas.height / 2);
+        }
+    }
+
+    function renderWeekday(timed) {
+        const by = MM.byWeekday(timed);
+        // Monday-first ordering reads more naturally.
+        const order = [1, 2, 3, 4, 5, 6, 0];
+        chartFor("weekdayChart", () => ({
+            type: "bar",
+            data: {
+                labels: order.map((d) => MM.WEEKDAYS[d]),
+                datasets: [
+                    {
+                        label: "Average",
+                        data: order.map((d) => (by[d] ? by[d].mean : null)),
+                        backgroundColor: order.map((d) => (d === 6 ? ACCENT : "#5a5a5a")),
+                        borderRadius: 3,
+                    },
+                    {
+                        label: "Best",
+                        data: order.map((d) => (by[d] ? by[d].min : null)),
+                        backgroundColor: GOLD,
+                        borderRadius: 3,
+                    },
+                ],
+            },
+            options: {
+                scales: { y: { ...timeAxis(), beginAtZero: true } },
+                plugins: {
+                    tooltip: {
+                        callbacks: {
+                            label: (ctx) => {
+                                const s = by[order[ctx.dataIndex]];
+                                return `${ctx.dataset.label}: ${fmt(ctx.raw)}${
+                                    s && ctx.datasetIndex === 0 ? ` (${s.count} solves)` : ""
+                                }`;
+                            },
+                        },
+                    },
+                },
+            },
+        }));
+    }
+
+    function renderMonthly(timed) {
+        const months = MM.byMonth(timed);
+        if (!months.length) return clearChart("monthChart", "No solves yet");
+        chartFor("monthChart", () => ({
+            type: "line",
+            data: {
+                labels: months.map((m) => m.month),
+                datasets: [
+                    {
+                        label: "Average",
+                        data: months.map((m) => m.mean),
+                        borderColor: ACCENT,
+                        backgroundColor: "rgba(100,147,230,0.15)",
+                        fill: true,
+                        tension: 0.25,
+                        pointRadius: months.length > 60 ? 0 : 3,
+                    },
+                    {
+                        label: "Best",
+                        data: months.map((m) => m.min),
+                        borderColor: GOLD,
+                        pointRadius: 0,
+                        tension: 0.25,
+                    },
+                ],
+            },
+            options: {
+                interaction: { mode: "index", intersect: false },
+                scales: { x: { ticks: { maxTicksLimit: 8, maxRotation: 0 } }, y: timeAxis() },
+                plugins: {
+                    tooltip: {
+                        callbacks: {
+                            label: (ctx) =>
+                                `${ctx.dataset.label}: ${fmt(ctx.raw)}${
+                                    ctx.datasetIndex === 0 ? ` (${months[ctx.dataIndex].count} solves)` : ""
+                                }`,
+                        },
+                    },
+                },
+            },
+        }));
+    }
+
+    function renderHeatmap(timed, today) {
+        const box = $("heatmap");
+        const byDate = new Map(timed.map((r) => [r.date, r]));
+        const s = MM.summarize(timed.map((r) => r.sec));
+        // Faster = brighter. Buckets from the user's own quartiles.
+        const shades = ["#1d3557", "#2f5597", "#4a78c9", "#7fa6f0"];
+        const shade = (sec) =>
+            !s ? shades[0] : sec <= s.p25 ? shades[3] : sec <= s.median ? shades[2] : sec <= s.p75 ? shades[1] : shades[0];
+        // 53 columns ending this week; rows are Sun..Sat.
+        let start = MM.addDays(today, -364);
+        start = MM.addDays(start, -MM.weekday(start));
+        const cells = [];
+        for (let d = start; d <= MM.addDays(today, 6 - MM.weekday(today)); d = MM.addDays(d, 1)) {
+            if (d > today || d < MM.MINI_START) {
+                cells.push(el("div", { class: "empty" }));
+                continue;
+            }
+            const r = byDate.get(d) || state.solves[d];
+            const solved = r && r.sec != null;
+            cells.push(
+                el("div", {
+                    title: `${MM.prettyDate(d)}: ${solved ? fmt(r.sec) : MM.isSolved(r) ? "solved" : "not solved"}`,
+                    style: solved ? `background:${shade(r.sec)}` : "",
+                })
+            );
+        }
+        box.replaceChildren(...cells);
+        $("heatmapLegend").replaceChildren(
+            "Unsolved ",
+            el("i", { style: "background:#2a2a2a" }),
+            "  Slower ",
+            ...shades.map((c) => el("i", { style: `background:${c}` })),
+            " Faster"
+        );
+        box.scrollLeft = box.scrollWidth;
+    }
+
+    function renderBests(timed, all) {
+        const pbs = MM.personalBests(timed).reverse();
+        $("pbList").replaceChildren(
+            ...(pbs.length
+                ? pbs.map((r) =>
+                      el(
+                          "li",
+                          { class: MM.isSaturday(r.date) ? "saturday" : "" },
+                          el("span", {}, puzzleLink(r.date, MM.prettyDate(r.date))),
+                          el("span", {}, fmt(r.sec), starMark(r))
+                      )
+                  )
+                : [el("li", {}, "No solves yet.")])
+        );
+        const count = (f) => timed.filter(f).length;
+        const row = (k, v) => el("li", {}, el("span", {}, k), el("span", {}, v));
+        const by = MM.byWeekday(timed);
+        const fastestDay = by
+            .map((s, d) => (s ? { d, mean: s.mean } : null))
+            .filter(Boolean)
+            .sort((a, b) => a.mean - b.mean)[0];
+        $("milestones").replaceChildren(
+            row("Under 30 seconds", count((r) => r.sec < 30)),
+            row("Under 1 minute", count((r) => r.sec < 60)),
+            row("Gold stars", all.filter((r) => r.star === "gold").length),
+            row("Solved with check/reveal", all.filter((r) => r.help && MM.isSolved(r)).length),
+            row(
+                "Started but unfinished",
+                all.filter((r) => !MM.isSolved(r) && r.pct > 0).length
+            ),
+            row("Your fastest day", fastestDay ? MM.WEEKDAYS_LONG[fastestDay.d] : "—")
+        );
+    }
+
+    function renderTable(all) {
+        const filter = $("tableFilter").value.trim().toLowerCase();
+        const rows = [...all].reverse().filter((r) => {
+            if (!filter) return true;
+            const hay = [
+                r.date,
+                MM.toUSDate(r.date),
+                MM.WEEKDAYS_LONG[MM.weekday(r.date)],
+                r.sec != null ? fmt(r.sec) : "unsolved",
+                r.star || "",
+                r.help ? "assisted" : "",
+                r.src,
+            ]
+                .join(" ")
+                .toLowerCase();
+            return hay.includes(filter);
+        });
+        $("tableCount").textContent = `${rows.length} row${rows.length === 1 ? "" : "s"}`;
+        const head = el(
+            "thead",
+            {},
+            el("tr", {}, ...["Date", "Day", "Time", "Seconds", "Star", "Check/Reveal", "Source"].map((h) => el("th", {}, h)))
+        );
+        const shown = rows.slice(0, 2000);
+        const body = el(
+            "tbody",
+            {},
+            ...shown.map((r) =>
+                el(
+                    "tr",
+                    { class: MM.isSaturday(r.date) ? "saturday" : "" },
+                    el("td", {}, puzzleLink(r.date, MM.toUSDate(r.date))),
+                    el("td", {}, MM.WEEKDAYS[MM.weekday(r.date)]),
+                    el("td", {}, r.sec != null ? fmt(r.sec) : MM.isSolved(r) ? "solved" : r.pct ? `${r.pct}% filled` : "—"),
+                    el("td", {}, r.sec ?? ""),
+                    el("td", {}, r.star ? el("span", { class: `star-${r.star}` }, `★ ${r.star}`) : ""),
+                    el("td", {}, r.help ? "yes" : ""),
+                    el("td", {}, r.src)
+                )
+            ),
+            rows.length > shown.length
+                ? el("tr", {}, el("td", { colspan: "7" }, `…${rows.length - shown.length} more (use the filter)`))
+                : null
+        );
+        $("rawDataTable").replaceChildren(
+            ...(all.length ? [head, body] : [el("tbody", {}, el("tr", {}, el("td", {}, "No raw data available.")))])
+        );
+    }
+
+    function renderSettings() {
+        for (const input of document.querySelectorAll("[data-setting]")) {
+            const key = input.dataset.setting;
+            if (input.type === "checkbox") input.checked = !!state.settings[key];
+            else input.value = state.settings[key] ?? "";
+        }
+        document.querySelector('[data-setting="reminderTime"]').disabled = !state.settings.reminder;
+    }
+
+    // ------------------------------------------------------------- zoom view
+
+    function openZoom(id) {
+        const config = zoomable.get(id);
+        if (!config) return;
+        const canvas = el("canvas");
+        const panel = el("div", { class: "panel" }, canvas, el("div", { class: "hint" }, "Scroll or drag to zoom · double-click to reset · Esc to close"));
+        const overlay = el("div", { class: "overlay" }, panel);
+        document.body.appendChild(overlay);
+        const cfg = config();
+        cfg.options = cfg.options || {};
+        cfg.options.plugins = {
+            ...cfg.options.plugins,
+            legend: { display: true },
+            zoom: {
+                zoom: {
+                    wheel: { enabled: true },
+                    drag: { enabled: true, backgroundColor: "rgba(100,147,230,0.2)" },
+                    mode: "x",
+                },
+                pan: { enabled: true, mode: "x", modifierKey: "shift" },
             },
         };
-    }
-
-    // Function to update the filtered container with puzzles from the last 'days' days,
-    // sorted from fastest (top) to slowest.
-    function updateFilteredPuzzleList(days, containerId) {
-        const container = document.getElementById(containerId);
-        chrome.storage.local.get({ puzzles: [] }, (data) => {
-            let filteredPuzzles = filterPuzzlesByDays(data.puzzles, days);
-            // Filter out puzzles with null or missing time (unsolved)
-            filteredPuzzles = filteredPuzzles.filter(
-                (puzzle) => timeToSeconds(puzzle.time) !== null
-            );
-            // Sort the filtered puzzles by solve time (in seconds), with fastest first. (using the timeToSeconds helper)
-            filteredPuzzles.sort((a, b) => {
-                const aTime = timeToSeconds(a.time);
-                const bTime = timeToSeconds(b.time);
-                if (aTime === null && bTime === null) return 0;
-                if (aTime === null) return 1; // Push puzzles with no time to the end.
-                if (bTime === null) return -1;
-                return aTime - bTime;
-            });
-            container.innerHTML = "";
-            if (filteredPuzzles.length === 0) {
-                const li = document.createElement("li");
-                li.textContent = `No puzzles in the last ${days} days.`;
-                container.appendChild(li);
-            } else {
-                filteredPuzzles.forEach((puzzle) => {
-                    container.appendChild(createPuzzleListItem(puzzle));
-                });
-            }
-            // For last week, append two line breaks and then a subheading message after the list if less than 7 puzzles.
-            if (days === 7) {
-                // Remove any existing reminder and break elements.
-                const existingReminder =
-                    document.getElementById("reminder-message");
-                if (existingReminder) existingReminder.remove();
-                const existingBreak1 =
-                    document.getElementById("reminder-break1");
-                if (existingBreak1) existingBreak1.remove();
-                const existingBreak2 =
-                    document.getElementById("reminder-break2");
-                if (existingBreak2) existingBreak2.remove();
-                if (filteredPuzzles.length < 7) {
-                    // Determine latest unsolved puzzle date using shared helper
-                    const allPuzzles = data.puzzles;
-                    const latest = getLatestUnsolvedFromDate(
-                        allPuzzles,
-                        getPublishedPuzzleDate()
-                    );
-                    const [m, d, y] = latest.split("/");
-                    const formattedDate = `${y}/${m.padStart(
-                        2,
-                        "0"
-                    )}/${d.padStart(2, "0")}`;
-                    const linkTarget =
-                        "https://www.nytimes.com/crosswords/game/mini/" +
-                        formattedDate;
-                    const safeLink = safeUrl(linkTarget);
-                    const br1 = document.createElement("br");
-                    br1.id = "reminder-break1";
-                    container.parentElement.appendChild(br1);
-                    const br2 = document.createElement("br");
-                    br2.id = "reminder-break2";
-                    container.parentElement.appendChild(br2);
-                    const reminder = document.createElement("h3");
-                    reminder.id = "reminder-message";
-                    reminder.innerHTML = `Alright, you cheeky chappie—time to hop to it! Grab your cuppa, give those New York Times mini puzzles a go, and remember: <i>"If you're going through hell, keep going."</i><br>Now, show those puzzles who's boss!<br><br>Blimey, get started already <a href="${safeLink}" target="_blank" rel="noopener noreferrer" style="color:${ACCENT_COLOR}!important;">here</a> mate!`;
-                    reminder.style.textAlign = "center";
-                    container.parentElement.appendChild(reminder);
-                }
-            }
-        });
-    }
-
-    // Usage: Update the filtered list to show puzzles from the last 365 days.
-    updateFilteredPuzzleList(7, "filteredList7");
-    updateFilteredPuzzleList(30, "filteredList30");
-    updateFilteredPuzzleList(365, "filteredList365");
-    updateFilteredPuzzleList(10000, "filteredListAll"); // Show all puzzles
-
-    // Clear stored puzzles data
-    clearDataButton.addEventListener("click", () => {
-        if (
-            window.confirm(
-                "Are you sure you want to delete all historical data?\nThis action cannot be undone."
-            )
-        ) {
-            chrome.storage.local.set({ puzzles: [] }, () => {
-                updateFilteredPuzzleList(7, "filteredList7");
-                updateFilteredPuzzleList(30, "filteredList30");
-                updateFilteredPuzzleList(365, "filteredList365");
-                updateFilteredPuzzleList(10000, "filteredListAll");
-                updateStats();
-            });
-        }
-    });
-
-    // Export puzzles to CSV
-    exportCSVButton.addEventListener("click", () => {
-        chrome.storage.local.get({ puzzles: [] }, (data) => {
-            const puzzles = data.puzzles;
-            if (!puzzles.length) {
-                alert("No puzzles saved to export.");
-                return;
-            }
-            let csvContent = "data:text/csv;charset=utf-8,Date,Time\n";
-            puzzles.forEach((puzzle) => {
-                csvContent += `${puzzle.date},${puzzle.time}\n`;
-            });
-            const encodedUri = encodeURI(csvContent);
-            const link = document.createElement("a");
-            link.setAttribute("href", encodedUri);
-            link.setAttribute("download", "miniMachine_RawData.csv");
-            document.body.appendChild(link);
-            link.click();
-            document.body.removeChild(link);
-        });
-    });
-
-    // Helper function to import a CSV file into storage.
-    function importCSVFile(file) {
-        const reader = new FileReader();
-        reader.onload = function (e) {
-            const text = e.target.result;
-            let lines = text.split("\n").filter((line) => line.trim() !== "");
-            const headerLine = lines.shift();
-            const headers = headerLine.split(",").map((h) => h.trim());
-            const importedPuzzles = [];
-            lines.forEach((line) => {
-                const parts = line.match(/(".*?"|[^",\s]+)(?=\s*,|\s*$)/g);
-                if (!parts || parts.length !== headers.length) return;
-                const row = {};
-                parts.forEach((val, i) => {
-                    const raw =
-                        val.startsWith('"') && val.endsWith('"')
-                            ? val.slice(1, -1)
-                            : val;
-                    row[headers[i]] = raw;
-                });
-                importedPuzzles.push(parseRow(row));
-            });
-            // Overwrite storage with enriched puzzle objects
-            chrome.storage.local.set({ puzzles: importedPuzzles }, () => {
-                // Refresh UI lists and stats
-                updateFilteredPuzzleList(7, "filteredList7");
-                updateFilteredPuzzleList(30, "filteredList30");
-                updateFilteredPuzzleList(365, "filteredList365");
-                updateFilteredPuzzleList(10000, "filteredListAll");
-                updateStats();
-            });
+        const chart = new Chart(canvas, cfg);
+        canvas.addEventListener("dblclick", () => chart.resetZoom && chart.resetZoom());
+        const close = () => {
+            chart.destroy();
+            overlay.remove();
+            document.removeEventListener("keydown", onKey);
         };
-        reader.readAsText(file);
+        const onKey = (e) => e.key === "Escape" && close();
+        document.addEventListener("keydown", onKey);
+        overlay.addEventListener("click", (e) => e.target === overlay && close());
     }
 
-    // Wire up the file input change event to our import function.
-    const importCSVInput = document.getElementById("importCSV");
-    if (importCSVInput) {
-        importCSVInput.addEventListener("change", (e) => {
-            const file = e.target.files[0];
-            if (file) {
-                importCSVFile(file);
-            }
-        });
+    document.querySelectorAll(".chart-box canvas").forEach((c) =>
+        c.addEventListener("click", (e) => {
+            if (!e.shiftKey) openZoom(c.id);
+        })
+    );
+
+    // ------------------------------------------------------------- actions
+
+    $("tableFilter").addEventListener("input", () => renderTable(MM.toList(state.solves)));
+
+    document.querySelectorAll("[data-setting]").forEach((input) =>
+        input.addEventListener("change", async () => {
+            const key = input.dataset.setting;
+            const value = input.type === "checkbox" ? input.checked : input.value;
+            await MM.saveSettings({ [key]: value });
+        })
+    );
+
+    function status(text, isError) {
+        const s = $("importStatus");
+        s.textContent = text;
+        s.className = isError ? "err" : "ok";
+        clearTimeout(status.t);
+        status.t = setTimeout(() => (s.textContent = ""), 8000);
     }
 
-    // Forward clicks from the visible button to the off-screen file input.
-    const importCSVButton = document.getElementById("importCSVButton");
-    if (importCSVButton && importCSVInput) {
-        importCSVButton.addEventListener("click", () => {
-            importCSVInput.click();
-        });
-    }
+    $("exportCSV").addEventListener("click", () => {
+        if (!Object.keys(state.solves).length) return status("Nothing to export yet.", true);
+        download(`minimachine-${MM.latestPuzzleDate()}.csv`, MM.toCSV(state.solves), "text/csv");
+    });
 
-    // Helper: Counts the number of Saturdays (if isSaturday is true) or non-Saturdays (if false)
-    // in the last "days" days (including today).
-    function countDaysOfWeekInRange(days, isSaturday) {
-        const today = getPublishedPuzzleDate();
-        const startDate = new Date(today);
-        startDate.setDate(today.getDate() - days + 1);
-        let count = 0;
-        for (
-            let d = new Date(startDate);
-            d <= today;
-            d.setDate(d.getDate() + 1)
-        ) {
-            if (isSaturday && d.getDay() === 6) count++;
-            if (!isSaturday && d.getDay() !== 6) count++;
-        }
-        return count;
-    }
-
-    function updateStats() {
-        // Destroy any previous charts so they disappear when data is cleared
-        ["lineChartAll", "lineChart7", "lineChart30", "lineChart365"].forEach(
-            (id) => {
-                const ch = Chart.getChart(id);
-                if (ch) ch.destroy();
-            }
+    $("exportJSON").addEventListener("click", () => {
+        download(
+            `minimachine-backup-${MM.latestPuzzleDate()}.json`,
+            MM.toJSON(state.solves, state.settings),
+            "application/json"
         );
-        ["histChartAll", "histChart7", "histChart30", "histChart365"].forEach(
-            (id) => {
-                const ch = Chart.getChart(id);
-                if (ch) ch.destroy();
-            }
-        );
+    });
 
-        chrome.storage.local.get({ puzzles: [] }, (data) => {
-            const puzzles = data.puzzles;
-            const startDate = new Date("2014-08-21");
-            const today = getPublishedPuzzleDate();
-            const millisecondsPerDay = 1000 * 60 * 60 * 24;
-            const totalPossiblePuzzles =
-                Math.floor((today - startDate) / millisecondsPerDay) + 1; // Total days since start date + 1 for today.
+    $("importButton").addEventListener("click", () => $("importFile").click());
 
-            // Define groups:
-            const group7 = filterPuzzlesByDays(puzzles, 7);
-            const group30 = filterPuzzlesByDays(puzzles, 30);
-            const group365 = filterPuzzlesByDays(puzzles, 365);
-            const groupAll = puzzles; // All puzzles
-
-            // For Last Week: separate into Saturday and Non-Saturday puzzles.
-            const groupSaturday7 = filterPuzzleData(group7, true);
-            const groupNonSaturday7 = filterPuzzleData(group7, false);
-
-            // For Last Month: separate into Saturday and Non-Saturday puzzles.
-            const groupSaturday30 = filterPuzzleData(group30, true);
-            const groupNonSaturday30 = filterPuzzleData(group30, false);
-
-            // For the 365-day group, further filter into Saturday and Non-Saturday puzzles.
-            const groupSaturday365 = filterPuzzleData(group365, true);
-            const groupNonSaturday365 = filterPuzzleData(group365, false);
-
-            // For all-time puzzles, filter into Saturday and Non-Saturday puzzles.
-            const groupSaturdayAll = filterPuzzleData(groupAll, true);
-            const groupNonSaturdayAll = filterPuzzleData(groupAll, false);
-
-            // Calculate total possible Saturdays and non-Saturdays for the 365-day period.
-            const totalSaturdays365 = countDaysOfWeekInRange(365, true);
-            const totalNonSaturdays365 = countDaysOfWeekInRange(365, false);
-
-            // Compute total possible Saturdays/non-Saturdays for the entire range
-            const totalSaturdaysAll = countDaysOfWeekInRange(
-                totalPossiblePuzzles,
-                true
+    $("importFile").addEventListener("change", async (e) => {
+        const file = e.target.files[0];
+        e.target.value = "";
+        if (!file) return;
+        try {
+            const text = await file.text();
+            const isJSON = /\.json$/i.test(file.name) || /^\s*\{/.test(text);
+            const parsed = isJSON ? MM.fromJSON(text) : MM.fromCSV(text);
+            const n = Object.keys(parsed.updates).length;
+            if (!n) throw new Error("No puzzle rows found in that file.");
+            const res = await MM.mergeSolves(parsed.updates);
+            if (parsed.settings) await MM.saveSettings(parsed.settings);
+            status(
+                `Imported ${n} rows (${res.changed} new or updated)${
+                    parsed.skipped ? `, skipped ${parsed.skipped} unreadable` : ""
+                }.`
             );
-            const totalNonSaturdaysAll = countDaysOfWeekInRange(
-                totalPossiblePuzzles,
-                false
-            );
-
-            // Compute statistics for each group and render charts.
-            const statsOverall = computePuzzleStatistics(
-                groupAll,
-                totalPossiblePuzzles,
-                "lineChartAll",
-                "histChartAll"
-            );
-            const stats7 = computePuzzleStatistics(
-                group7,
-                7,
-                "lineChart7",
-                "histChart7"
-            );
-            const stats30 = computePuzzleStatistics(
-                group30,
-                30,
-                "lineChart30",
-                "histChart30"
-            );
-            const stats365 = computePuzzleStatistics(
-                group365,
-                365,
-                "lineChart365",
-                "histChart365"
-            );
-
-            // Compute Last Week stats.
-            const stats7Sat = computePuzzleStatistics(
-                groupSaturday7,
-                countDaysOfWeekInRange(7, true),
-                null,
-                null
-            );
-            const stats7Non = computePuzzleStatistics(
-                groupNonSaturday7,
-                countDaysOfWeekInRange(7, false),
-                null,
-                null
-            );
-            // Compute Last Month stats.
-            const stats30Sat = computePuzzleStatistics(
-                groupSaturday30,
-                countDaysOfWeekInRange(30, true),
-                null,
-                null
-            );
-            const stats30Non = computePuzzleStatistics(
-                groupNonSaturday30,
-                countDaysOfWeekInRange(30, false),
-                null,
-                null
-            );
-
-            // Compute statistics for each group.
-            const statsSaturday365 = computePuzzleStatistics(
-                groupSaturday365,
-                totalSaturdays365,
-                null,
-                null
-            );
-            const statsNonSaturday365 = computePuzzleStatistics(
-                groupNonSaturday365,
-                totalNonSaturdays365,
-                null,
-                null
-            );
-            const statsSaturdayAll = computePuzzleStatistics(
-                groupSaturdayAll,
-                totalSaturdaysAll,
-                null,
-                null
-            );
-            const statsNonSaturdayAll = computePuzzleStatistics(
-                groupNonSaturdayAll,
-                totalNonSaturdaysAll,
-                null,
-                null
-            );
-
-            // --- NEW: inline summary stats ---
-            if (inlineStatsEl) {
-                // 1. Solved count & %
-                const solved = puzzles.filter(
-                    (p) => timeToSeconds(p.time) !== null
-                ).length;
-                const pct = (solved / totalPossiblePuzzles) * 100;
-
-                // 2. Current streak or most recent
-                const doneDates = new Set(
-                    puzzles
-                        .filter((p) => timeToSeconds(p.time) !== null)
-                        .map((p) => new Date(p.date).toDateString())
-                );
-                let streak = 0,
-                    d = getPublishedPuzzleDate();
-                while (doneDates.has(d.toDateString())) {
-                    streak++;
-                    d.setDate(d.getDate() - 1);
-                }
-                let streakText = streak
-                    ? `${streak} day${streak > 1 ? "s" : ""}`
-                    : `Latest: ${
-                          puzzles
-                              .filter((p) => timeToSeconds(p.time) !== null)
-                              .sort(
-                                  (a, b) => new Date(b.date) - new Date(a.date)
-                              )[0]?.date || "N/A"
-                      }`;
-
-                // Define stats for inline display
-                const best =
-                    statsOverall.minTime != null
-                        ? `${statsOverall.minTime.toFixed(0)} s`
-                        : "N/A";
-                const bestSat =
-                    statsSaturdayAll.minTime != null
-                        ? `${statsSaturdayAll.minTime.toFixed(0)} s`
-                        : "N/A";
-                const avgAll =
-                    statsOverall.mean != null
-                        ? `${statsOverall.mean.toFixed(1)} s`
-                        : "N/A";
-
-                // Determine HTML for streak or latest with link
-                let streakHTML;
-                if (!streak) {
-                    if (solved === 0) {
-                        // no puzzles: just show plain text
-                        streakHTML = streakText;
-                    } else {
-                        // Latest date: make clickable link
-                        const dateOnly = streakText
-                            .replace("Latest: ", "")
-                            .trim();
-                        const [m, d, y] = dateOnly.split("/");
-                        const formattedDate = `${y}/${m.padStart(
-                            2,
-                            "0"
-                        )}/${d.padStart(2, "0")}`;
-                        const url = `https://www.nytimes.com/crosswords/game/mini/${formattedDate}`;
-                        streakHTML = `<a href="${url}" target="_blank" rel="noopener noreferrer">${streakText}</a>`;
-                    }
-                } else {
-                    // Regular streak display: include "Streak:" prefix
-                    streakHTML = `Streak: ${streakText}`;
-                }
-                inlineStatsEl.innerHTML = `Solved: ${solved} (${pct.toFixed(
-                    1
-                )}%)  |  ${streakHTML}  |  Best: ${best}  |  Best Sat: ${bestSat}  |  Avg: ${avgAll}`;
-            }
-            // --- end inline stats ---
-
-            // Helper to format statistics with a heading.
-            function formatStats(heading, stats, count, isAllTime = false) {
-                // If the heading is "Saturday Puzzles", make it bold and accent blue.
-                let displayHeading = heading;
-                if (heading === "Saturday Puzzles") {
-                    displayHeading = `<strong class=\"saturday\">Saturday Puzzles</strong>`;
-                }
-                if (stats.mean === null) {
-                    return `<h3>${displayHeading}</h3>
-                 <ul>
-                     <li>No valid puzzle times available.</li>
-                 </ul>`;
-                }
-                // Compute custom solved line, adding total and remaining for All Puzzles
-                let solvedLine = `<li>Count: ${count}</li>`;
-                if (heading === "All Puzzles" && isAllTime) {
-                    const remaining = totalPossiblePuzzles - count;
-                    solvedLine = `<li>Count: ${count} <em>out of ${totalPossiblePuzzles} puzzles (${remaining} to go)</em></li>`;
-                }
-                return `<h3>${displayHeading}</h3>
-            <ul>
-              ${solvedLine}
-              <li>Completed: ${stats.completedPercentage.toFixed(1)}%</li>
-              <li>Fastest Time: ${stats.minTime.toFixed(0)} s</li>
-              <li>Average/Mean: ${stats.mean.toFixed(1)} s</li>
-              <li>Standard Deviation: ${stats.stdDev.toFixed(1)} s</li>
-              <li>Median: ${stats.median.toFixed(0)} s</li>
-              <li>Mode: ${stats.mode.toFixed(0)} s</li>
-            </ul>`;
-            }
-
-            // Update Last Week statistics (row 2, first column):
-            const stats7El = document.getElementById("stats7");
-            if (stats7El) {
-                stats7El.innerHTML =
-                    formatStats(
-                        "Non-Saturday Puzzles",
-                        stats7Non,
-                        groupNonSaturday7.filter(
-                            (p) => timeToSeconds(p.time) !== null
-                        ).length
-                    ) +
-                    formatStats(
-                        "Saturday Puzzles",
-                        stats7Sat,
-                        groupSaturday7.filter(
-                            (p) => timeToSeconds(p.time) !== null
-                        ).length
-                    ) +
-                    formatStats(
-                        "All Puzzles",
-                        stats7,
-                        group7.filter((p) => timeToSeconds(p.time) !== null)
-                            .length
-                    );
-            }
-
-            // Update Last Month statistics (row 2, second column):
-            const stats30El = document.getElementById("stats30");
-            if (stats30El) {
-                stats30El.innerHTML =
-                    formatStats(
-                        "Non-Saturday Puzzles",
-                        stats30Non,
-                        groupNonSaturday30.filter(
-                            (p) => timeToSeconds(p.time) !== null
-                        ).length
-                    ) +
-                    formatStats(
-                        "Saturday Puzzles",
-                        stats30Sat,
-                        groupSaturday30.filter(
-                            (p) => timeToSeconds(p.time) !== null
-                        ).length
-                    ) +
-                    formatStats(
-                        "All Puzzles",
-                        stats30,
-                        group30.filter((p) => timeToSeconds(p.time) !== null)
-                            .length
-                    );
-            }
-
-            // Update Last Year statistics (row 2, third column):
-            const statsSat365El = document.getElementById("statsSaturday365");
-            if (statsSat365El)
-                statsSat365El.innerHTML = formatStats(
-                    "Non-Saturday Puzzles",
-                    statsNonSaturday365,
-                    groupNonSaturday365.filter(
-                        (p) => timeToSeconds(p.time) !== null
-                    ).length
-                );
-            const statsNonSat365El = document.getElementById(
-                "statsNonSaturday365"
-            );
-            if (statsNonSat365El)
-                statsNonSat365El.innerHTML = formatStats(
-                    "Saturday Puzzles",
-                    statsSaturday365,
-                    groupSaturday365.filter(
-                        (p) => timeToSeconds(p.time) !== null
-                    ).length
-                );
-            const statsAllYearEl = document.getElementById("statsAllYear");
-            if (statsAllYearEl)
-                statsAllYearEl.innerHTML = formatStats(
-                    "All Puzzles",
-                    stats365,
-                    group365.filter((p) => timeToSeconds(p.time) !== null)
-                        .length
-                );
-
-            // Update All Time statistics (row 2, fourth column):
-            const statsSaturdayAllEl =
-                document.getElementById("statsSaturdayAll");
-            if (statsSaturdayAllEl)
-                statsSaturdayAllEl.innerHTML = formatStats(
-                    "Non-Saturday Puzzles",
-                    statsNonSaturdayAll,
-                    groupNonSaturdayAll.filter(
-                        (p) => timeToSeconds(p.time) !== null
-                    ).length
-                );
-            const statsNonSatAllEl = document.getElementById(
-                "statsNonSaturdayAll"
-            );
-            if (statsNonSatAllEl)
-                statsNonSatAllEl.innerHTML = formatStats(
-                    "Saturday Puzzles",
-                    statsSaturdayAll,
-                    groupSaturdayAll.filter(
-                        (p) => timeToSeconds(p.time) !== null
-                    ).length
-                );
-            const statsAllTimeEl = document.getElementById("statsAllTime");
-            if (statsAllTimeEl)
-                statsAllTimeEl.innerHTML = formatStats(
-                    "All Puzzles",
-                    statsOverall,
-                    groupAll.filter((p) => timeToSeconds(p.time) !== null)
-                        .length,
-                    true
-                );
-        });
-    }
-
-    // Function to populate raw data table below the statistics grid
-    function renderRawDataTable() {
-        const table = document.getElementById("rawDataTable");
-        chrome.storage.local.get({ puzzles: [] }, ({ puzzles }) => {
-            if (!puzzles || puzzles.length === 0) {
-                table.innerHTML =
-                    '<tr><td style="padding:8px;">No raw data available.</td></tr>';
-                return;
-            }
-            const headers = Object.keys(puzzles[0]);
-            let html = "<thead><tr>";
-            headers.forEach((key) => {
-                html += `<th style="border:1px solid var(--border-color);padding:8px;text-align:left;">${key}</th>`;
-            });
-            html += "</tr></thead><tbody>";
-            puzzles.forEach((row) => {
-                html += "<tr>";
-                headers.forEach((key) => {
-                    html += `<td style="border:1px solid var(--border-color);padding:8px;">${
-                        row[key] ?? ""
-                    }</td>`;
-                });
-                html += "</tr>";
-            });
-            html += "</tbody>";
-            table.innerHTML = html;
-        });
-    }
-
-    updateStats();
-    renderRawDataTable();
-
-    // Listen for changes in chrome storage and update the puzzle list and raw table in realtime.
-    chrome.storage.onChanged.addListener((changes, areaName) => {
-        if (areaName === "local" && changes.puzzles) {
-            updateFilteredPuzzleList(7, "filteredList7");
-            updateFilteredPuzzleList(30, "filteredList30");
-            updateFilteredPuzzleList(365, "filteredList365");
-            updateFilteredPuzzleList(10000, "filteredListAll");
-            renderRawDataTable();
+        } catch (err) {
+            status(`Import failed: ${err.message}`, true);
         }
     });
+
+    $("clearData").addEventListener("click", async () => {
+        if (
+            !window.confirm(
+                "Delete all saved solve data?\nThis can't be undone. (Your times on NYT are not affected and can be synced again.)"
+            )
+        )
+            return;
+        await MM.sendToBackground({ type: "replaceSolves", solves: {} });
+        status("All data cleared.");
+    });
+
+    $("shareStats").addEventListener("click", async () => {
+        const today = MM.latestPuzzleDate();
+        const all = MM.toList(state.solves);
+        const timed = all.filter((r) => r.sec != null);
+        const solvedDates = all.filter((r) => MM.isSolved(r)).map((r) => r.date);
+        const st = MM.streaks(solvedDates, today);
+        const s = MM.summarize(timed.map((r) => r.sec));
+        const m30 = MM.summarize(MM.inLastDays(timed, 30, today).map((r) => r.sec));
+        const t = state.solves[today];
+        const text = [
+            "🧩 My NYT Mini stats (via MiniMachine)",
+            MM.isSolved(t) ? `Today: ${fmt(t.sec)}${t.star === "gold" ? " ⭐" : ""}` : null,
+            `🔥 Streak: ${st.current} (longest ${st.longest})`,
+            `✅ Solved: ${solvedDates.length} Minis`,
+            s ? `⚡ Best: ${fmt(s.min)} · Avg: ${fmt(s.mean)}` : null,
+            m30 ? `📅 Last 30 days avg: ${fmt(m30.mean)}` : null,
+        ]
+            .filter(Boolean)
+            .join("\n");
+        try {
+            await navigator.clipboard.writeText(text);
+            status("Stats copied to clipboard. Paste them anywhere!");
+        } catch (e) {
+            window.prompt("Copy your stats:", text);
+        }
+    });
+
+    // ------------------------------------------------------------- live updates
+
+    chrome.storage.onChanged.addListener((changes, area) => {
+        if (area !== "local") return;
+        if (changes.solves || changes.settings) load();
+    });
+
+    if (location.hash === "#settings") {
+        setTimeout(() => $("settings").scrollIntoView({ behavior: "smooth" }), 300);
+    }
+
+    load();
 });

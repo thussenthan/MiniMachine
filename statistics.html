@@ -1,310 +1,400 @@
 <!DOCTYPE html>
-<html>
+<html lang="en">
     <head>
         <meta charset="UTF-8" />
         <title>Statistics - MiniMachine</title>
+        <link rel="icon" href="assets/images/logo.png" />
+        <link rel="stylesheet" href="src/theme.css" />
         <style>
-            :root {
-                --primary-bg: #121212;
-                --card-bg: #1e1e1e;
-                --text-color: #e0e0e0;
-                --border-color: #333;
-                --accent-color: #6493e6;
-            }
-
-            /* Modern dark mode body */
             body {
-                background: var(--primary-bg);
-                color: var(--text-color);
-                font-family: "Segoe UI", sans-serif;
                 padding: 20px;
                 min-width: 250px;
             }
-
-            /* Responsive grid */
-            #statisticsGrid {
+            .header-inline {
+                display: flex;
+                align-items: center;
+                flex-wrap: wrap;
+                gap: 10px 20px;
+                margin-bottom: 16px;
+            }
+            .header-inline h1 {
+                margin: 0;
+            }
+            .header-logo {
+                width: 40px;
+                height: 40px;
+                object-fit: contain;
+            }
+            .inline-stats {
+                margin-left: auto;
+                display: flex;
+                flex-wrap: wrap;
+                gap: 8px;
+            }
+            .chip {
+                background: var(--card-bg);
+                border: 1px solid var(--border-color);
+                border-radius: 999px;
+                padding: 6px 12px;
+                font-size: 14px;
+                white-space: nowrap;
+            }
+            .chip b {
+                color: var(--accent-color);
+            }
+            .chip a {
+                color: inherit;
+            }
+            .grid4 {
                 display: grid;
-                grid-template-columns: repeat(4, 1fr);
+                grid-template-columns: repeat(4, minmax(0, 1fr));
                 gap: 10px;
             }
-
-            /* Modern card appearance for grid items */
-            .grid-item {
+            .grid2 {
+                display: grid;
+                grid-template-columns: repeat(2, minmax(0, 1fr));
+                gap: 10px;
+                margin-top: 10px;
+            }
+            @media (max-width: 1100px) {
+                .grid4 {
+                    grid-template-columns: repeat(2, minmax(0, 1fr));
+                }
+            }
+            @media (max-width: 700px) {
+                .grid4,
+                .grid2 {
+                    grid-template-columns: 1fr;
+                }
+            }
+            .card {
                 background: var(--card-bg);
                 border: 1px solid var(--border-color);
                 border-radius: 8px;
                 padding: 15px;
                 box-shadow: 0 2px 6px rgba(0, 0, 0, 0.5);
                 transition: transform 0.3s ease, box-shadow 0.3s ease;
+                min-width: 0;
             }
-
-            .grid-item:hover {
-                transform: translateY(-5px);
+            .card:hover {
+                transform: translateY(-3px);
                 box-shadow: 0 4px 12px rgba(0, 0, 0, 0.7);
             }
-
-            h1,
-            h2,
-            h3 {
-                color: var(--accent-color);
-                font-weight: 500;
+            .card h2 {
+                margin-top: 0;
             }
-
-            ul {
-                list-style-type: none;
-                padding: 0;
+            .card h3 {
+                margin: 12px 0 4px;
+                font-size: 16px;
+            }
+            .list {
                 max-height: 300px;
-                overflow-y: auto;
-                margin: 0;
-                padding-left: 20px;
-                color: var(--text-color);
+                padding-right: 6px;
             }
-
-            li {
-                padding: 5px 0;
-                border-bottom: 1px solid var(--border-color);
-            }
-
-            /* Optional: Style the graph placeholders */
-            .graph-placeholder {
-                height: 200px;
-                text-align: center;
-                line-height: 200px;
-                background: #222;
-                color: #aaa;
-                font-size: 18px;
-            }
-
-            /* Buttons and import area styling */
-            #actionButtons {
-                margin-top: 20px;
-            }
-
-            #actionButtons button,
-            #actionButtons input[type="file"] {
-                background: var(--card-bg);
-                color: var(--text-color);
-                border: 1px solid var(--border-color);
-                border-radius: 4px;
-                padding: 10px 15px;
-                cursor: pointer;
-                transition: background 0.3s ease;
-            }
-
-            #actionButtons button:hover,
-            #actionButtons input[type="file"]:hover {
-                background: var(--accent-color);
-                border-color: var(--accent-color);
-            }
-
-            /* Custom scrollbar styling */
-            /* For Webkit browsers */
-            ::-webkit-scrollbar {
-                width: 12px;
-            }
-
-            ::-webkit-scrollbar-track {
-                background: #000;
-            }
-
-            ::-webkit-scrollbar-thumb {
-                background-color: #444;
-                border-radius: 6px;
-                border: 3px solid #000;
-            }
-
-            /* For Firefox */
-            * {
-                scrollbar-width: thin;
-                scrollbar-color: #444 #000;
-            }
-
-            /* New: header inline layout */
-            .header-inline {
+            .list li {
                 display: flex;
-                align-items: center;
-                justify-content: flex-start;
-                margin-bottom: 20px;
+                justify-content: space-between;
+                gap: 8px;
             }
-            .inline-stats {
-                font-size: 1.2rem;
-                line-height: 1.2;
-                color: var(--accent-color);
-                white-space: nowrap;
-                margin-left: auto; /* push stats to right */
-            }
-
-            /* link styling inside inline stats */
-            .inline-stats a {
+            .list li a {
                 color: inherit;
                 text-decoration: none;
             }
-            .inline-stats a:hover {
+            .list li a:hover {
                 color: #fff;
+                text-decoration: underline;
+            }
+            .stats li {
+                display: flex;
+                justify-content: space-between;
+                font-size: 14px;
+            }
+            .stats li span:last-child {
+                font-variant-numeric: tabular-nums;
+            }
+            .chart-box {
+                position: relative;
+                height: 220px;
+                cursor: zoom-in;
+            }
+            .chart-box.tall {
+                height: 280px;
+            }
+            .reminder {
+                text-align: center;
+                color: var(--text-color);
+                font-size: 15px;
+                margin-top: 16px;
             }
 
-            /* Saturday list items accent blue and normal style */
-            .saturday {
-                color: var(--accent-color);
-                font-style: normal;
-                font-weight: bold;
+            /* Calendar heatmap */
+            .heatmap {
+                display: grid;
+                grid-auto-flow: column;
+                grid-template-rows: repeat(7, 12px);
+                grid-auto-columns: 12px;
+                gap: 3px;
+                overflow-x: auto;
+                padding-bottom: 6px;
+            }
+            .heatmap div {
+                border-radius: 2px;
+                background: #2a2a2a;
+            }
+            .heatmap div.empty {
+                background: transparent;
+            }
+            .legend {
+                display: flex;
+                gap: 4px;
+                align-items: center;
+                font-size: 12px;
+                color: var(--muted);
+                margin-top: 6px;
+            }
+            .legend i {
+                width: 12px;
+                height: 12px;
+                border-radius: 2px;
+                display: inline-block;
             }
 
-            .header-inline img.header-logo {
-                width: 40px;
-                height: 40px;
-                object-fit: contain;
-                margin-right: 10px;
+            /* Table */
+            .table-tools {
+                display: flex;
+                gap: 10px;
+                align-items: center;
+                margin-bottom: 8px;
+            }
+            .table-tools input {
+                background: var(--primary-bg);
+                color: var(--text-color);
+                border: 1px solid var(--border-color);
+                border-radius: 4px;
+                padding: 6px 10px;
+                flex: 1;
+                max-width: 300px;
+            }
+            .table-wrap {
+                max-height: 340px;
+                overflow-y: auto;
+            }
+            table {
+                width: 100%;
+                border-collapse: collapse;
+                font-size: 14px;
+            }
+            th,
+            td {
+                border: 1px solid var(--border-color);
+                padding: 6px 8px;
+                text-align: left;
+            }
+            th {
+                position: sticky;
+                top: 0;
+                background: var(--card-bg);
             }
 
-            #reminder-message {
-                color: var(--text-color) !important;
+            /* Settings */
+            .settings label {
+                display: flex;
+                align-items: center;
+                gap: 10px;
+                padding: 6px 0;
+            }
+            .settings small {
+                color: var(--muted);
+            }
+            .settings input[type="time"] {
+                padding: 4px 8px;
             }
 
-            /* Slow fade of link color on hover */
-            #actionButtons a {
-                transition: color 0.2s ease;
-            }
-            #actionButtons a:hover {
-                color: var(--accent-color) !important;
-            }
-        </style>
-
-        <!-- Reference local Chart.js -->
-        <script src="assets/chartjs/chart.umd.js"></script>
-        <!-- Include the Chart.js Zoom Plugin -->
-        <script src="assets/chartjs/chartjs-plugin-zoom.js"></script>
-        <script src="src/components/utils.js"></script>
-    </head>
-
-    <body>
-        <div class="header-inline">
-            <img
-                src="assets/images/logo.png"
-                alt="MiniMachine"
-                class="header-logo"
-            />
-            <h1><b>Your MiniMachine Statistics</b></h1>
-            <div id="inlineStats" class="inline-stats"></div>
-        </div>
-        <div id="statisticsGrid">
-            <!-- Row 1: Puzzle Lists -->
-            <div class="grid-item" id="lastWeekPuzzles">
-                <h2>Last Week</h2>
-                <ul id="filteredList7"></ul>
-            </div>
-            <div class="grid-item" id="lastMonthPuzzles">
-                <h2>Last Month</h2>
-                <ul id="filteredList30"></ul>
-            </div>
-            <div class="grid-item" id="lastYearPuzzles">
-                <h2>Last Year</h2>
-                <ul id="filteredList365"></ul>
-            </div>
-            <div class="grid-item" id="allTimePuzzles">
-                <h2>All Time</h2>
-                <ul id="filteredListAll"></ul>
-            </div>
-
-            <!-- Row 2: Statistics -->
-            <div class="grid-item" id="lastWeekStats">
-                <div id="stats7"></div>
-            </div>
-            <div class="grid-item" id="lastMonthStats">
-                <div id="stats30"></div>
-            </div>
-            <div class="grid-item" id="lastYearStats">
-                <div id="statsSaturday365"></div>
-                <div id="statsNonSaturday365"></div>
-                <div id="statsAllYear"></div>
-            </div>
-            <div class="grid-item" id="allTimeStats">
-                <div id="statsSaturdayAll"></div>
-                <div id="statsNonSaturdayAll"></div>
-                <div id="statsAllTime"></div>
-            </div>
-
-            <!-- Row 3: Line Charts -->
-            <div class="grid-item">
-                <canvas id="lineChart7" width="300" height="200"></canvas>
-            </div>
-            <div class="grid-item">
-                <canvas id="lineChart30" width="300" height="200"></canvas>
-            </div>
-            <div class="grid-item">
-                <canvas id="lineChart365" width="300" height="200"></canvas>
-            </div>
-            <div class="grid-item">
-                <canvas id="lineChartAll" width="300" height="200"></canvas>
-            </div>
-
-            <!-- Row 4: Histograms -->
-            <div class="grid-item">
-                <canvas id="histChart7" width="300" height="200"></canvas>
-            </div>
-            <div class="grid-item">
-                <canvas id="histChart30" width="300" height="200"></canvas>
-            </div>
-            <div class="grid-item">
-                <canvas id="histChart365" width="300" height="200"></canvas>
-            </div>
-            <div class="grid-item">
-                <canvas id="histChartAll" width="300" height="200"></canvas>
-            </div>
-        </div>
-        
-        <!-- Raw puzzles list table -->
-        <div class="grid-item" style="margin-top:20px;">
-            <h2>All Puzzles Data</h2>
-            <div style="max-height:300px; overflow-y:auto;">
-                <table id="rawDataTable" style="width:100%; border-collapse: collapse;">
-                    <!-- Populated by statistics.js -->
-                </table>
-            </div>
-        </div>
-
-        <div
-            id="actionButtons"
-            style="
+            #actionButtons {
+                margin-top: 20px;
                 display: flex;
                 align-items: center;
                 gap: 10px;
                 flex-wrap: wrap;
-            "
-        >
-            <button id="exportCSV">Export Data to CSV</button>
-            <button id="clearData">Clear All Data</button>
-            <button id="shareStats">Share Stats</button>
-            <input
-                type="file"
-                id="importCSV"
-                accept=".csv"
-                style="position: absolute; left: -9999px"
-            />
-            <button id="importCSVButton">Import CSV</button>
-            <span id="importStatus" style="color: green"></span>
-            <div
-                style="
-                    margin-left: auto;
-                    display: flex;
-                    align-items: center;
-                    gap: 10px;
-                "
-            >
-                <span style="display: flex; gap: 15px; align-items: center">
-                    <b style="color: var(--accent-color)"
-                        >All for the love of NY Times mini crossword puzzles!</b
-                    >
-                    <a
-                        href="https://thussenthan.github.io/"
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        style="color: inherit; text-decoration: underline"
-                    >
-                        © 2025 Thussenthan Walter-Angelo
-                    </a>
-                </span>
+            }
+            #importStatus {
+                font-size: 14px;
+            }
+            #importStatus.ok {
+                color: var(--success);
+            }
+            #importStatus.err {
+                color: var(--danger);
+            }
+            .credit {
+                margin-left: auto;
+                display: flex;
+                gap: 15px;
+                align-items: center;
+            }
+            .credit b {
+                color: var(--accent-color);
+            }
+            .credit a {
+                color: inherit;
+                transition: color 0.2s ease;
+            }
+            .credit a:hover {
+                color: var(--accent-color);
+            }
+            #banner {
+                display: none;
+                background: var(--card-bg);
+                border: 1px solid var(--border-color);
+                border-left: 3px solid var(--accent-color);
+                border-radius: 8px;
+                padding: 10px 14px;
+                margin-bottom: 12px;
+            }
+
+            /* Zoom overlay */
+            .overlay {
+                position: fixed;
+                inset: 0;
+                background: rgba(0, 0, 0, 0.8);
+                display: flex;
+                align-items: center;
+                justify-content: center;
+                z-index: 10000;
+            }
+            .overlay .panel {
+                width: 80vw;
+                height: 75vh;
+                background: #000;
+                padding: 10px;
+                border-radius: 8px;
+                position: relative;
+            }
+            .overlay .hint {
+                position: absolute;
+                bottom: 6px;
+                right: 12px;
+                color: var(--muted);
+                font-size: 12px;
+            }
+        </style>
+
+        <script src="assets/chartjs/chart.umd.js"></script>
+        <script src="assets/chartjs/chartjs-plugin-zoom.js"></script>
+        <script src="src/lib/dates.js"></script>
+        <script src="src/lib/store.js"></script>
+        <script src="src/lib/stats.js"></script>
+    </head>
+
+    <body>
+        <div class="header-inline">
+            <img src="assets/images/logo.png" alt="" class="header-logo" />
+            <h1><b>Your MiniMachine Statistics</b></h1>
+            <div id="inlineStats" class="inline-stats"></div>
+        </div>
+
+        <div id="banner"></div>
+
+        <div class="grid4">
+            <!-- Row 1: fastest solves per period -->
+            <div class="card">
+                <h2>Last Week</h2>
+                <ul class="list" id="list7"></ul>
+                <div id="reminder"></div>
             </div>
+            <div class="card">
+                <h2>Last Month</h2>
+                <ul class="list" id="list30"></ul>
+            </div>
+            <div class="card">
+                <h2>Last Year</h2>
+                <ul class="list" id="list365"></ul>
+            </div>
+            <div class="card">
+                <h2>All Time</h2>
+                <ul class="list" id="listAll"></ul>
+            </div>
+
+            <!-- Row 2: summary statistics -->
+            <div class="card" id="stats7"></div>
+            <div class="card" id="stats30"></div>
+            <div class="card" id="stats365"></div>
+            <div class="card" id="statsAll"></div>
+
+            <!-- Row 3: solve times over time -->
+            <div class="card"><div class="chart-box"><canvas id="line7"></canvas></div></div>
+            <div class="card"><div class="chart-box"><canvas id="line30"></canvas></div></div>
+            <div class="card"><div class="chart-box"><canvas id="line365"></canvas></div></div>
+            <div class="card"><div class="chart-box"><canvas id="lineAll"></canvas></div></div>
+
+            <!-- Row 4: distributions -->
+            <div class="card"><div class="chart-box"><canvas id="hist7"></canvas></div></div>
+            <div class="card"><div class="chart-box"><canvas id="hist30"></canvas></div></div>
+            <div class="card"><div class="chart-box"><canvas id="hist365"></canvas></div></div>
+            <div class="card"><div class="chart-box"><canvas id="histAll"></canvas></div></div>
+        </div>
+
+        <div class="grid2">
+            <div class="card">
+                <h2>Past Year Calendar</h2>
+                <div class="heatmap" id="heatmap"></div>
+                <div class="legend" id="heatmapLegend"></div>
+            </div>
+            <div class="card">
+                <h2>By Day of Week</h2>
+                <div class="chart-box tall"><canvas id="weekdayChart"></canvas></div>
+            </div>
+            <div class="card">
+                <h2>Monthly Average</h2>
+                <div class="chart-box tall"><canvas id="monthChart"></canvas></div>
+            </div>
+            <div class="card">
+                <h2>Personal Bests</h2>
+                <ul class="list" id="pbList"></ul>
+                <h3>Milestones</h3>
+                <ul class="stats" id="milestones"></ul>
+            </div>
+        </div>
+
+        <div class="card" style="margin-top: 10px">
+            <h2>All Puzzles Data</h2>
+            <div class="table-tools">
+                <input id="tableFilter" type="search" placeholder="Filter by date, day, time, star…" />
+                <span id="tableCount" style="color: var(--muted); font-size: 14px"></span>
+            </div>
+            <div class="table-wrap">
+                <table id="rawDataTable"></table>
+            </div>
+        </div>
+
+        <div class="card settings" id="settings" style="margin-top: 10px">
+            <h2>Settings</h2>
+            <label><input type="checkbox" data-setting="autoSync" /> Auto-sync recent solves when you open an NYT crossword page</label>
+            <label><input type="checkbox" data-setting="showNextButton" /> Show the "Next unsolved" button on Mini pages</label>
+            <label><input type="checkbox" data-setting="autoAdvance" /> Binge mode: jump to the next unsolved Mini right after a solve</label>
+            <label><input type="checkbox" data-setting="excludeAssisted" /> Leave solves that used check/reveal out of time stats</label>
+            <label><input type="checkbox" data-setting="badge" /> Show ✓ on the toolbar icon once today's Mini is solved</label>
+            <label>
+                <input type="checkbox" data-setting="reminder" /> Remind me if today's Mini isn't solved by
+                <input type="time" data-setting="reminderTime" />
+                <small>(local time)</small>
+            </label>
+        </div>
+
+        <div id="actionButtons">
+            <button id="exportCSV">Export CSV</button>
+            <button id="exportJSON">Backup (JSON)</button>
+            <button id="importButton">Import CSV / Backup</button>
+            <input type="file" id="importFile" accept=".csv,.json,text/csv,application/json" hidden />
+            <button id="shareStats">Share Stats</button>
+            <button id="clearData">Clear All Data</button>
+            <span id="importStatus"></span>
+            <span class="credit">
+                <b>All for the love of NY Times mini crossword puzzles!</b>
+                <a href="https://thussenthan.github.io/" target="_blank" rel="noopener noreferrer">
+                    © <span id="year">2025</span> Thussenthan Walter-Angelo
+                </a>
+            </span>
         </div>
 
         <script src="src/statistics.js"></script>

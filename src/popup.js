@@ -1,255 +1,207 @@
 // --- popup.js ---
 document.addEventListener("DOMContentLoaded", () => {
-    const getDataButton = document.getElementById("getData");
-    const goToStatisticsButton = document.getElementById("goToStatistics");
-    const puzzleList = document.getElementById("puzzleList");
-    const SonicScraperButton = document.getElementById("SonicScraper");
+    const MM = globalThis.MM;
+    const $ = (id) => document.getElementById(id);
 
-    console.log("Popup loaded.");
+    const quickBtn = $("quickSync");
+    const fullBtn = $("fullSync");
+    const statusEl = $("status");
 
-    // Check current mode and update the button label and icon accordingly
-    chrome.storage.local.get({ mode: 0 }, (data) => {
-        if (data.mode === undefined) {
-            chrome.storage.local.set({ mode: 0 }); // Set to auto-navigation (0) by default
-        }
-        getDataButton.innerHTML =
-            data.mode === 1
-                ? `<img src="assets/images/thinking_robot.gif" alt="Stop Getting Data">`
-                : `<img src="assets/images/logo.png" alt="Get Data">`;
-        getDataButton.title =
-            data.mode === 1 ? "Stop Getting Data" : "Get Data";
-        // Add or remove collecting class based on mode
-        getDataButton.classList.toggle("collecting", data.mode === 1);
+    const IMG = {
+        quickIdle: "assets/images/logo.png",
+        quickBusy: "assets/images/thinking_robot.gif",
+        fullIdle: "assets/images/sonic.png",
+        fullBusy: "assets/images/sonic-rolling.gif",
+    };
 
-        if (data.mode === 2) {
-            SonicScraperButton.innerHTML = `<img src="assets/images/sonic-rolling.gif" alt="SonicScraper On">`;
-        } else {
-            SonicScraperButton.innerHTML = `<img src="assets/images/sonic.png" alt="SonicScraper Off">`;
-        }
-        // Toggle active class for SonicScraper
-        SonicScraperButton.classList.toggle("active", data.mode === 2);
-    });
+    let syncStatus = null;
 
-    // Listen for mode changes and update buttons dynamically
-    chrome.storage.onChanged.addListener((changes, area) => {
-        if (area === "local" && changes.mode) {
-            const newMode = changes.mode.newValue;
-            // Update SonicScraper button
-            if (newMode === 2) {
-                SonicScraperButton.innerHTML = `<img src="assets/images/sonic-rolling.gif" alt="SonicScraper On">`;
-            } else {
-                SonicScraperButton.innerHTML = `<img src="assets/images/sonic.png" alt="SonicScraper Off">`;
-            }
-            SonicScraperButton.classList.toggle("active", newMode === 2);
-            // Ensure Get Data button off when mode is not 1
-            if (newMode !== 1) {
-                getDataButton.innerHTML = `<img src="assets/images/logo.png" alt="Get Data">`;
-                getDataButton.title = "Get Data";
-                getDataButton.classList.remove("collecting");
-            }
-        }
-    });
+    function setImg(btn, src) {
+        const img = btn.querySelector("img");
+        if (!img.src.endsWith(src)) img.src = src;
+    }
 
-    // Toggle Get Data (mode 1) <-> off (mode 0)
-    getDataButton.addEventListener("click", () => {
-        chrome.storage.local.get({ mode: 0 }, (data) => {
-            const newMode = data.mode === 1 ? 0 : 1;
-            chrome.storage.local.set({ mode: newMode }, () => {
-                getDataButton.innerHTML =
-                    newMode === 1
-                        ? `<img src="assets/images/thinking_robot.gif" alt="Stop Getting Data">`
-                        : `<img src="assets/images/logo.png" alt="Get Data">`;
-                getDataButton.title =
-                    newMode === 1 ? "Stop Getting Data" : "Get Data";
-                // Toggle collecting class
-                getDataButton.classList.toggle("collecting", newMode === 1);
+    function renderSync(status, lastSync) {
+        syncStatus = status;
+        const running = !!(status && status.running && Date.now() - (status.updatedAt || 0) < 60000);
+        const quick = running && status.kind !== "full";
+        const full = running && status.kind === "full";
 
-                // always turn SonicScraper off
-                SonicScraperButton.innerHTML = `<img src="assets/images/sonic.png" alt="SonicScraper Off">`;
-                SonicScraperButton.classList.remove("active");
-                // notify content
-                chrome.tabs.query(
-                    { active: true, currentWindow: true },
-                    (tabs) => {
-                        const tab = tabs[0];
-                        if (
-                            !tab ||
-                            !tab.url.startsWith(
-                                "https://www.nytimes.com/crosswords/"
-                            )
-                        ) {
-                            console.warn(
-                                "Get Data can only be used on NYT crossword pages."
-                            );
-                            return;
-                        }
-                        chrome.tabs.sendMessage(
-                            tab.id,
-                            { action: "updateMode", mode: newMode },
-                            (response) => {
-                                if (chrome.runtime.lastError) {
-                                    console.error(
-                                        "Message sending failed:",
-                                        chrome.runtime.lastError.message
-                                    );
-                                }
-                            }
-                        );
-                    }
-                );
-            });
-        });
-    });
+        quickBtn.classList.toggle("active", quick);
+        fullBtn.classList.toggle("active", full);
+        setImg(quickBtn, quick ? IMG.quickBusy : IMG.quickIdle);
+        setImg(fullBtn, full ? IMG.fullBusy : IMG.fullIdle);
+        quickBtn.title = quick ? "Stop syncing" : "Sync recent solves";
+        fullBtn.title = full ? "Stop Super Speed sync" : "Super Speed: sync your entire Mini history";
 
-    // Toggle SonicScraper (mode 2) <-> off (mode 0)
-    SonicScraperButton.addEventListener("click", () => {
-        console.log("Popup: SonicScraper button clicked");
-        chrome.storage.local.get({ mode: 0 }, (data) => {
-            const newMode = data.mode === 2 ? 0 : 2;
-            // atomically set mode and, if activating, reset SonicScraper state
-            chrome.storage.local.set(
-                {
-                    mode: newMode,
-                    ...(newMode === 2 && {
-                        sonicPhase: "start",
-                        archiveYear: 2014,
-                        archiveMonth: 8,
-                        sonicPending: [],
-                        sonicAll: [],
-                    }),
-                },
-                () => {
-                    if (newMode === 2) {
-                        SonicScraperButton.innerHTML = `<img src="assets/images/sonic-rolling.gif" alt="SonicScraper On">`;
-                    } else {
-                        SonicScraperButton.innerHTML = `<img src="assets/images/sonic.png" alt="SonicScraper Off">`;
-                    }
-                    // Toggle active class for SonicScraper
-                    SonicScraperButton.classList.toggle(
-                        "active",
-                        newMode === 2
-                    );
-                    // always turn Get Data off
-                    getDataButton.innerHTML = `<img src="assets/images/logo.png" alt="Get Data">`;
-                    getDataButton.title = "Get Data";
-                    // Ensure collecting class removed when not collecting
-                    getDataButton.classList.remove("collecting");
-                    chrome.tabs.query(
-                        { active: true, currentWindow: true },
-                        (tabs) => {
-                            const tab = tabs[0];
-                            if (
-                                !tab ||
-                                !tab.url.startsWith(
-                                    "https://www.nytimes.com/crosswords/"
-                                )
-                            ) {
-                                console.warn(
-                                    "SonicScraper can only be used on NYT crossword pages."
-                                );
-                                return;
-                            }
-                            chrome.tabs.sendMessage(
-                                tab.id,
-                                { action: "updateMode", mode: newMode },
-                                (response) => {
-                                    if (chrome.runtime.lastError) {
-                                        console.error(
-                                            "Message sending failed:",
-                                            chrome.runtime.lastError.message
-                                        );
-                                    }
-                                }
-                            );
-                        }
-                    );
-                }
+        statusEl.className = "";
+        statusEl.textContent = "";
+        if (running) {
+            const pct = status.total ? Math.round((100 * status.done) / status.total) : 0;
+            statusEl.append(
+                `${status.phase || "Syncing"}${status.total ? ` · ${status.done}/${status.total}` : "…"}`
             );
-        });
-    });
+            const bar = document.createElement("div");
+            bar.className = "progress";
+            const fill = document.createElement("div");
+            fill.style.width = `${pct}%`;
+            bar.appendChild(fill);
+            statusEl.appendChild(bar);
+        } else if (status && status.error) {
+            statusEl.className = "error";
+            statusEl.textContent =
+                status.code === "auth"
+                    ? "Sign in to nytimes.com, then sync again."
+                    : `Sync failed: ${status.error}`;
+        } else if (status && status.finished && Date.now() - status.updatedAt < 120000) {
+            statusEl.textContent = `✓ ${status.message}`;
+        }
 
-    // Go to Statistics page: Open the stats page in a new tab
-    goToStatisticsButton.addEventListener("click", () => {
+        $("lastSync").textContent = lastSync && lastSync.at ? `Synced ${timeAgo(lastSync.at)}` : "Never synced";
+    }
+
+    function timeAgo(ms) {
+        const s = Math.round((Date.now() - ms) / 1000);
+        if (s < 60) return "just now";
+        if (s < 3600) return `${Math.floor(s / 60)}m ago`;
+        if (s < 86400) return `${Math.floor(s / 3600)}h ago`;
+        return `${Math.floor(s / 86400)}d ago`;
+    }
+
+    function renderData(solves, settings) {
+        const list = MM.toList(solves);
+        const today = MM.latestPuzzleDate();
+        const solvedList = list.filter((r) => r.sec != null && !(settings.excludeAssisted && r.help));
+        const solvedDates = list.filter((r) => MM.isSolved(r)).map((r) => r.date);
+
+        // Today card
+        const todayEl = $("today");
+        todayEl.textContent = "";
+        const info = document.createElement("div");
+        const label = document.createElement("div");
+        label.className = "label";
+        label.textContent = `Today's Mini · ${MM.prettyDate(today)}`;
+        const value = document.createElement("div");
+        value.className = "value";
+        const t = solves[today];
+        if (MM.isSolved(t)) {
+            value.textContent = `Solved in ${MM.formatSeconds(t.sec)}`;
+            if (t.star) {
+                const star = document.createElement("span");
+                star.className = `star-${t.star}`;
+                star.textContent = " ★";
+                star.title = t.star === "gold" ? "Gold star" : "Blue star";
+                value.appendChild(star);
+            }
+        } else {
+            value.textContent = t && t.pct ? `In progress (${t.pct}%)` : "Not solved yet";
+        }
+        info.append(label, value);
+        todayEl.appendChild(info);
+        if (!MM.isSolved(t)) {
+            const play = document.createElement("a");
+            play.href = MM.miniUrl(today);
+            play.textContent = "Play ›";
+            play.addEventListener("click", (e) => {
+                e.preventDefault();
+                chrome.tabs.create({ url: MM.miniUrl(today) });
+            });
+            todayEl.appendChild(play);
+        }
+
+        // Tiles
+        const { current } = MM.streaks(solvedDates, today);
+        $("streak").textContent = current;
+        const all = MM.summarize(solvedList.map((r) => r.sec));
+        $("best").textContent = all ? MM.formatSeconds(all.min) : "—";
+        const last30 = MM.summarize(MM.inLastDays(solvedList, 30, today).map((r) => r.sec));
+        $("avg30").textContent = last30 ? MM.formatSeconds(last30.mean) : "—";
+
+        // Recent solves
+        const recent = $("recent");
+        recent.textContent = "";
+        const recentSolves = list.filter((r) => r.sec != null).slice(-25).reverse();
+        if (!recentSolves.length) {
+            const li = document.createElement("li");
+            li.textContent = "No solves yet. Click the robot to sync from NYT.";
+            recent.appendChild(li);
+        }
+        for (const r of recentSolves) {
+            const li = document.createElement("li");
+            if (MM.isSaturday(r.date)) li.classList.add("saturday");
+            const d = document.createElement("span");
+            d.textContent = MM.prettyDate(r.date);
+            const time = document.createElement("span");
+            time.textContent = MM.formatSeconds(r.sec) + (r.star === "gold" ? " ★" : "");
+            li.append(d, time);
+            li.title = "Open this puzzle";
+            li.addEventListener("click", () => chrome.tabs.create({ url: MM.miniUrl(r.date) }));
+            recent.appendChild(li);
+        }
+
+        const total = MM.totalPuzzlesSince();
+        $("processed").textContent = `${solvedDates.length} / ${total} solved (${(
+            (100 * solvedDates.length) /
+            total
+        ).toFixed(1)}%)`;
+    }
+
+    async function refresh() {
+        const [solves, settings, data] = await Promise.all([
+            MM.loadSolves(),
+            MM.loadSettings(),
+            MM.storageGet(["syncStatus", "lastSync"]),
+        ]);
+        renderData(solves, settings);
+        renderSync(data.syncStatus, data.lastSync);
+    }
+
+    function isRunning(kind) {
+        return (
+            syncStatus &&
+            syncStatus.running &&
+            Date.now() - (syncStatus.updatedAt || 0) < 60000 &&
+            (kind === "full") === (syncStatus.kind === "full")
+        );
+    }
+
+    async function toggleSync(kind) {
+        try {
+            if (isRunning(kind)) {
+                await MM.sendToBackground({ type: "cancelSync" });
+            } else {
+                if (syncStatus && syncStatus.running) await MM.sendToBackground({ type: "cancelSync" });
+                await MM.sendToBackground({ type: "startSync", kind });
+            }
+        } catch (e) {
+            statusEl.className = "error";
+            statusEl.textContent = e.message;
+        }
+    }
+
+    quickBtn.addEventListener("click", () => toggleSync("quick"));
+    fullBtn.addEventListener("click", () => toggleSync("full"));
+
+    $("openStats").addEventListener("click", () => {
         chrome.tabs.create({ url: chrome.runtime.getURL("statistics.html") });
     });
 
-    // Update puzzle list and statistics on load
-    function updatePuzzleList() {
-        chrome.storage.local.get({ puzzles: [] }, (data) => {
-            puzzleList.innerHTML = "";
-            const puzzles = data.puzzles;
-            if (!puzzles.length) {
-                const li = document.createElement("li");
-                li.textContent = "No puzzles saved.";
-                puzzleList.appendChild(li);
-            } else {
-                puzzles.sort((a, b) => {
-                    const dateA = new Date(a.date);
-                    const dateB = new Date(b.date);
-                    if (dateB - dateA !== 0) return dateB - dateA;
-                    const aSec = window.timeToSeconds(a.time);
-                    const bSec = window.timeToSeconds(b.time);
-                    if (aSec === null && bSec === null) return 0;
-                    if (aSec === null) return 1;
-                    if (bSec === null) return -1;
-                    return aSec - bSec;
-                });
-                puzzles.forEach((puzzle) => {
-                    puzzleList.appendChild(window.createPuzzleListItem(puzzle));
-                });
-            }
-        });
-    }
-
-    function updateStatistics() {
-        chrome.storage.local.get({ puzzles: [] }, (result) => {
-            const puzzles = result.puzzles;
-            const processed = puzzles.length;
-            const startDate = new Date("2014-08-21");
-            const today = window.getPublishedPuzzleDate();
-            const totalDays =
-                Math.floor((today - startDate) / (1000 * 60 * 60 * 24)) + 1;
-            const percentage = ((processed / totalDays) * 100).toFixed(1);
-
-            const statsEl = document.getElementById("statistics");
-            if (statsEl) {
-                statsEl.innerText = `Processed: ${processed} / ${totalDays} (${percentage}%)`;
-            }
-        });
-    }
-
-    // Initial update
-    updatePuzzleList();
-    updateStatistics();
-
-    // Listen for storage changes
-    chrome.storage.onChanged.addListener((changes, area) => {
-        if (area === "local" && (changes.puzzles || changes.mode)) {
-            updatePuzzleList();
-            updateStatistics();
+    $("openUnsolved").addEventListener("click", async () => {
+        statusEl.className = "";
+        statusEl.textContent = "Finding your latest unsolved Mini…";
+        try {
+            await MM.sendToBackground({ type: "openUnsolved" });
+            window.close();
+        } catch (e) {
+            statusEl.className = "error";
+            statusEl.textContent = e.message;
         }
     });
 
-    // Wire up Latest Unsolved button (goToLatestNull)
-    const goBtn = document.getElementById("goToLatestNull");
-    if (goBtn) {
-        goBtn.addEventListener("click", () => {
-            chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
-                const tab = tabs[0];
-                const baseUrl = "https://www.nytimes.com/crosswords/game/mini";
-                if (!tab || !tab.url || !tab.url.startsWith(baseUrl)) {
-                    chrome.tabs.create({ url: baseUrl }, (newTab) => {
-                        if (newTab.id)
-                            chrome.tabs.sendMessage(newTab.id, {
-                                action: "navigateCrossword",
-                            });
-                    });
-                } else {
-                    chrome.tabs.sendMessage(tab.id, {
-                        action: "navigateCrossword",
-                    });
-                }
-            });
-        });
-    }
+    chrome.storage.onChanged.addListener((changes, area) => {
+        if (area !== "local") return;
+        if (changes.solves || changes.settings || changes.syncStatus || changes.lastSync) refresh();
+    });
+
+    refresh();
 });

@@ -1,4 +1,8 @@
-# Ignore OS-specific files
+# OS files
 .DS_Store
+Thumbs.db
 
+# Local / build artifacts
 Archive/
+node_modules/
+minimachine.zip
