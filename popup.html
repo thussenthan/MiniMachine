@@ -27,21 +27,50 @@
                 margin: 0;
                 display: grid;
                 place-items: center;
+                position: relative;
+                overflow: visible;
             }
+            /* Image files have uneven transparent margins, so each one is
+               cropped to its artwork (object-view-box) or positioned so the
+               artwork itself is centered in the button. */
             .icon-btn img {
-                width: 100%;
-                height: 100%;
+                display: block;
                 object-fit: contain;
+            }
+            /* Logo: artwork spans x 2-561, y 0-500 of 564x501 */
+            #quickSync img {
+                width: 32px;
+                height: 32px;
+                object-view-box: inset(0 3px 1px 2px);
+            }
+            /* Thinking robot (710x645): the head (x 0-558, y 147-645) sits
+               bottom-left and a thought bubble grows to the top-right. Center
+               the head like the idle logo and let the bubble pop out over the
+               button's corner. 32px head => scale 32/558. */
+            #quickSync.active img {
+                position: absolute;
+                width: 40.72px; /* 710 * 32/558 */
+                height: 36.99px; /* 645 * 32/558 */
+                left: calc(50% - 16px);
+                top: calc(50% + 14.28px - 36.99px); /* head is 28.56px tall */
+                object-view-box: none;
+                pointer-events: none;
+            }
+            /* Sonic still: artwork spans x 22-144, y 30-152 of 152x154 */
+            #fullSync img {
+                width: 30px;
+                height: 30px;
+                object-view-box: inset(30px 8px 2px 22px);
+            }
+            /* Sonic rolling: artwork spans x 16-152, y 24-154 across frames */
+            #fullSync.active img {
+                object-view-box: inset(24px 0 0 16px);
             }
             #quickSync:hover,
             #quickSync.active,
             #fullSync.active {
                 background: #e0e0e0;
                 border-color: #e0e0e0;
-            }
-            #fullSync img {
-                width: 30px;
-                height: 30px;
             }
             .button-group {
                 display: grid;
