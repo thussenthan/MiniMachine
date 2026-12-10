@@ -6,6 +6,7 @@ document.addEventListener("DOMContentLoaded", () => {
         getComputedStyle(document.documentElement).getPropertyValue("--accent-color").trim() ||
         "#6493e6";
     const GOLD = "#e6b800";
+    const BIG = "#9cc0ff"; // Saturday / big-day points
     const GRID = "rgba(255,255,255,0.15)";
     // Which game this page shows: statistics.html?game=mini|midi|daily
     const params = new URLSearchParams(location.search);
@@ -277,7 +278,8 @@ document.addEventListener("DOMContentLoaded", () => {
     }
 
     function lineConfig(group) {
-        const labels = group.map((r) => MM.toUSDate(r.date));
+        const span = group.length ? MM.diffDays(group[0].date, group[group.length - 1].date) : 0;
+        const labels = group.map((r) => shortDate(r.date, Math.abs(span) > 120));
         const data = group.map((r) => r.sec);
         const dense = group.length > 120;
         const windowSize = group.length > 365 ? 30 : 7;
@@ -291,10 +293,8 @@ document.addEventListener("DOMContentLoaded", () => {
                         data,
                         borderColor: "#4c4c4c",
                         borderWidth: dense ? 0 : 1.5,
-                        pointBackgroundColor: group.map((r) =>
-                            big(r.date) ? ACCENT : "#ffffff"
-                        ),
-                        pointBorderColor: "#4c4c4c",
+                        pointBackgroundColor: group.map((r) => (big(r.date) ? BIG : "#bdbdbd")),
+                        pointBorderColor: group.map((r) => (big(r.date) ? BIG : "#bdbdbd")),
                         pointRadius: dense ? 1.5 : 3,
                         pointHoverRadius: 5,
                         showLine: !dense,
@@ -303,7 +303,7 @@ document.addEventListener("DOMContentLoaded", () => {
                     {
                         label: `${windowSize}-solve average`,
                         data: MM.rollingMean(data, windowSize),
-                        borderColor: GOLD,
+                        borderColor: ACCENT,
                         borderWidth: 2,
                         pointRadius: 0,
                         hidden: group.length < windowSize,
@@ -312,8 +312,8 @@ document.addEventListener("DOMContentLoaded", () => {
                     {
                         label: "Trend",
                         data: MM.linearTrend(data),
-                        borderColor: "#17becf",
-                        borderWidth: 2,
+                        borderColor: "rgba(255,255,255,0.55)",
+                        borderWidth: 1.5,
                         borderDash: [6, 4],
                         pointRadius: 0,
                         order: 1,
@@ -324,13 +324,22 @@ document.addEventListener("DOMContentLoaded", () => {
                 animation: dense ? false : undefined,
                 interaction: { mode: "nearest", intersect: false, axis: "x" },
                 scales: {
-                    x: { ticks: { maxTicksLimit: 6, maxRotation: 0 }, grid: { color: GRID } },
+                    x: { ticks: { maxTicksLimit: 5, maxRotation: 0, autoSkipPadding: 12 }, grid: { color: GRID } },
                     y: timeAxis(),
                 },
                 plugins: {
-                    legend: { display: false },
+                    legend: {
+                        reverse: true,
+                        labels: {
+                            boxWidth: 14,
+                            boxHeight: 2,
+                            font: { size: 11 },
+                            filter: (item) => item.datasetIndex > 0,
+                        },
+                    },
                     tooltip: {
                         callbacks: {
+                            title: (items) => (items.length ? MM.prettyDate(group[items[0].dataIndex].date) : ""),
                             label: (ctx) => {
                                 const r = group[ctx.dataIndex];
                                 if (ctx.datasetIndex === 0)
@@ -403,7 +412,7 @@ document.addEventListener("DOMContentLoaded", () => {
                     {
                         label: "Average",
                         data: order.map((d) => (by[d] ? by[d].mean : null)),
-                        backgroundColor: order.map((d) => (d === G.bigDay ? ACCENT : "#5a5a5a")),
+                        backgroundColor: ACCENT,
                         borderRadius: 3,
                     },
                     {
@@ -466,7 +475,7 @@ document.addEventListener("DOMContentLoaded", () => {
         chartFor("monthChart", () => ({
             type: "line",
             data: {
-                labels: months.map((m) => m.month),
+                labels: months.map((m) => monthLabel(m.month)),
                 datasets: [
                     {
                         label: "Average",
@@ -503,6 +512,17 @@ document.addEventListener("DOMContentLoaded", () => {
         }));
     }
 
+    const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    // "Dec 11" for short ranges, "Dec '25" for long ones.
+    function shortDate(iso, long) {
+        const [y, m, d] = iso.split("-");
+        return long ? `${MONTHS[m - 1]} '${y.slice(2)}` : `${MONTHS[m - 1]} ${+d}`;
+    }
+    function monthLabel(ym) {
+        const [y, m] = ym.split("-");
+        return `${MONTHS[m - 1]} '${y.slice(2)}`;
+    }
+
     function renderHeatmap(timed, today) {
         const box = $("heatmap");
         const byDate = new Map(timed.map((r) => [r.date, r]));
@@ -530,6 +550,15 @@ document.addEventListener("DOMContentLoaded", () => {
             );
         }
         box.replaceChildren(...cells);
+        // Month names above the first week column of each month.
+        const months = [];
+        for (let c = 0, d = start; c < 53; c++, d = MM.addDays(d, 7)) {
+            const end = MM.addDays(d, 6);
+            const first = end.slice(0, 8) + "01";
+            const label = first >= d && first <= end ? MONTHS[+end.slice(5, 7) - 1] : "";
+            months.push(el("span", {}, c < 51 ? label : ""));
+        }
+        $("heatmapMonths").replaceChildren(...months);
         $("heatmapLegend").replaceChildren(
             "Unsolved ",
             el("i", { style: "background:#2a2a2a" }),
@@ -537,7 +566,6 @@ document.addEventListener("DOMContentLoaded", () => {
             ...shades.map((c) => el("i", { style: `background:${c}` })),
             " Faster"
         );
-        box.scrollLeft = box.scrollWidth;
     }
 
     function renderBests(timed, all) {

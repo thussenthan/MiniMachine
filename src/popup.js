@@ -6,6 +6,7 @@ document.addEventListener("DOMContentLoaded", () => {
     const quickBtn = $("quickSync");
     const fullBtn = $("fullSync");
     const statusEl = $("status");
+    const pill = $("syncPill");
 
     const IMG = {
         quickIdle: "assets/images/logo.png",
@@ -33,7 +34,11 @@ document.addEventListener("DOMContentLoaded", () => {
         setImg(quickBtn, quick ? IMG.quickBusy : IMG.quickIdle);
         setImg(fullBtn, full ? IMG.fullBusy : IMG.fullIdle);
         quickBtn.title = quick ? "Stop syncing" : "Sync recent solves";
+        pill.classList.toggle("active", quick);
+        pill.title = quick ? "Stop syncing" : "Sync recent solves";
+        $("pillLabel").textContent = quick ? "Stop" : "Sync";
         fullBtn.title = full ? "Stop Super Speed sync" : "Super Speed: sync your entire history";
+        $("fullLabel").textContent = full ? "Stop" : "Full sync";
 
         statusEl.className = "";
         statusEl.textContent = "";
@@ -58,7 +63,11 @@ document.addEventListener("DOMContentLoaded", () => {
             statusEl.textContent = `✓ ${status.message}`;
         }
 
-        $("lastSync").textContent = lastSync && lastSync.at ? `Synced ${timeAgo(lastSync.at)}` : "Never synced";
+        $("lastSync").textContent = quick
+            ? "syncing…"
+            : lastSync && lastSync.at
+            ? timeAgo(lastSync.at)
+            : "never";
     }
 
     function timeAgo(ms) {
@@ -116,8 +125,9 @@ document.addEventListener("DOMContentLoaded", () => {
         }
 
         // Tiles
-        const { current } = MM.streaks(solvedDates, today);
-        $("streak").textContent = current;
+        const { current, longest } = MM.streaks(solvedDates, today);
+        $("streak").textContent = current > 0 ? `🔥 ${current}` : "0";
+        $("streakLabel").textContent = longest > current ? `Streak · best ${longest}` : "Streak";
         const all = MM.summarize(solvedList.map((r) => r.sec));
         $("best").textContent = all ? MM.formatSeconds(all.min) : "—";
         const last30 = MM.summarize(MM.inLastDays(solvedList, 30, today).map((r) => r.sec));
@@ -129,7 +139,7 @@ document.addEventListener("DOMContentLoaded", () => {
         const recentSolves = list.filter((r) => r.sec != null).slice(-25).reverse();
         if (!recentSolves.length) {
             const li = document.createElement("li");
-            li.textContent = `No ${G.label} solves yet. Click the robot to sync from NYT.`;
+            li.textContent = `No ${G.label} solves yet. Click Sync to pull them from NYT.`;
             recent.appendChild(li);
         }
         for (const r of recentSolves) {
@@ -138,7 +148,13 @@ document.addEventListener("DOMContentLoaded", () => {
             const d = document.createElement("span");
             d.textContent = MM.prettyDate(r.date);
             const time = document.createElement("span");
-            time.textContent = MM.formatSeconds(r.sec) + (r.star === "gold" ? " ★" : "");
+            time.textContent = MM.formatSeconds(r.sec);
+            if (r.star === "gold") {
+                const star = document.createElement("span");
+                star.className = "star-gold";
+                star.textContent = " ★";
+                time.appendChild(star);
+            }
             li.append(d, time);
             li.title = "Open this puzzle";
             li.addEventListener("click", () => chrome.tabs.create({ url: MM.puzzleUrl(r.date, game) }));
@@ -187,6 +203,10 @@ document.addEventListener("DOMContentLoaded", () => {
     }
 
     quickBtn.addEventListener("click", () => toggleSync("quick"));
+    pill.addEventListener("click", () => toggleSync("quick"));
+    $("openSettings").addEventListener("click", () => {
+        chrome.tabs.create({ url: chrome.runtime.getURL(`statistics.html?game=${currentGame}#settings`) });
+    });
     fullBtn.addEventListener("click", () => toggleSync("full"));
 
     $("openStats").addEventListener("click", () => {
