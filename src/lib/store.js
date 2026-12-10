@@ -39,6 +39,7 @@
         reminder: false, // daily notification if today's Mini isn't solved
         reminderTime: "20:00",
         popupGame: "mini",
+        theme: "system", // system | light | dark
     };
 
     const gameId = (g) => (STORAGE_KEYS[g] ? g : "mini");

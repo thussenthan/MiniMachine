@@ -187,6 +187,22 @@
                 }
                 .nextwrap:hover .hide, .hide:focus-visible { opacity: 1; }
                 .hidden { display: none !important; }
+                /* Light variant, used when NYT's page itself is light. */
+                .wrap.light { color: #1f2328; }
+                .light .toast, .light .next {
+                    background: #ffffff; border-color: #d5d9df;
+                    box-shadow: 0 8px 24px rgba(16,24,40,.14);
+                }
+                .light .toast b { color: #0d1117; }
+                .light .toast b span { color: #3c6fd8; }
+                .light .toast small, .light .next small { color: #5f6772; }
+                .light .toast .pb, .light .toast b .gold { color: #b88700; }
+                .light .toast .bar { background: #3c6fd8; }
+                .light button { background: #f1f3f6; color: #1f2328; border-color: #d5d9df; }
+                .light button:hover { background: #3c6fd8; border-color: #3c6fd8; color: #fff; }
+                .light .next:hover { background: #eef3fd; border-color: #3c6fd8; color: #1f2328; }
+                .light .next:hover small { color: #3c6fd8; }
+                .light .hide { background: #f1f3f6; color: #5f6772; }
                 @keyframes in { from { opacity: 0; transform: translateY(8px); } }
                 @keyframes out { to { opacity: 0; transform: translateY(8px); } }
                 @keyframes drain { to { transform: scaleX(0); } }
@@ -208,13 +224,30 @@
         ui = {
             host,
             logo,
+            wrap: shadow.querySelector(".wrap"),
             toasts: shadow.querySelector(".toasts"),
             nextWrap: shadow.querySelector(".nextwrap"),
             next: shadow.querySelector(".next"),
             nextGame: shadow.querySelector(".nextGame"),
             close: shadow.querySelector(".hide"),
         };
+        matchPage();
         return ui;
+    }
+
+    // Match NYT's own light/dark mode by sampling the page background.
+    function pageIsDark() {
+        for (const node of [document.body, document.documentElement]) {
+            if (!node) continue;
+            const m = getComputedStyle(node).backgroundColor.match(/[\d.]+/g);
+            if (!m || (m.length > 3 && +m[3] === 0)) continue; // transparent
+            const [r, g, b] = m.map(Number);
+            return 0.2126 * r + 0.7152 * g + 0.0722 * b < 128;
+        }
+        return false; // browsers default to a white page
+    }
+    function matchPage() {
+        if (ui) ui.wrap.classList.toggle("light", !pageIsDark());
     }
 
     // toast("text") for a one-liner, or toast({ title, detail, pb, gold,
@@ -226,6 +259,7 @@
         // The binge-mode countdown always shows: it's the only way to "Stay".
         if (!toastsOn && !c.countdown) return null;
         const { toasts, logo } = getUI();
+        matchPage();
         toasts.textContent = "";
         const el = document.createElement("div");
         el.className = "toast";
@@ -442,6 +476,7 @@
     let lastHref = location.href;
     setInterval(() => {
         if (!alive()) return;
+        matchPage();
         if (location.href !== lastHref) {
             lastHref = location.href;
             initMiniPage();

@@ -2,12 +2,29 @@
 document.addEventListener("DOMContentLoaded", () => {
     const MM = globalThis.MM;
     const $ = (id) => document.getElementById(id);
-    const ACCENT =
-        getComputedStyle(document.documentElement).getPropertyValue("--accent-color").trim() ||
-        "#6493e6";
-    const GOLD = "#e6b800";
-    const BIG = "#9cc0ff"; // Saturday / big-day points
-    const GRID = "rgba(255,255,255,0.15)";
+    // Chart colors come from theme.css so they follow light/dark mode.
+    // readTheme() refreshes them before every render.
+    const C = {};
+    const cssVar = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+    function readTheme() {
+        Object.assign(C, {
+            accent: cssVar("--accent-color") || "#6493e6",
+            gold: cssVar("--gold") || "#e6b800",
+            big: cssVar("--chart-big"), // Saturday / big-day points
+            grid: cssVar("--chart-grid"),
+            text: cssVar("--chart-text"),
+            point: cssVar("--chart-point"),
+            line: cssVar("--chart-line"),
+            trend: cssVar("--chart-trend"),
+            empty: cssVar("--chart-empty"),
+            subtle: cssVar("--subtle-bg"),
+            heat: ["--heat-1", "--heat-2", "--heat-3", "--heat-4"].map(cssVar),
+        });
+        if (typeof Chart !== "undefined") {
+            Chart.defaults.color = C.text;
+            Chart.defaults.borderColor = C.grid;
+        }
+    }
     // Which game this page shows: statistics.html?game=mini|midi|daily
     const params = new URLSearchParams(location.search);
     const GAME = MM.GAMES[params.get("game")] ? params.get("game") : "mini";
@@ -32,8 +49,6 @@ document.addEventListener("DOMContentLoaded", () => {
         new Date().getFullYear() > 2025 ? `2025–${new Date().getFullYear()}` : "2025";
 
     if (typeof Chart !== "undefined") {
-        Chart.defaults.color = "#e0e0e0";
-        Chart.defaults.borderColor = GRID;
         Chart.defaults.font.family = '"Segoe UI", system-ui, sans-serif';
         Chart.defaults.maintainAspectRatio = false;
     }
@@ -90,6 +105,9 @@ document.addEventListener("DOMContentLoaded", () => {
     // ---------------------------------------------------------------- render
 
     function render() {
+        // Apply the theme first so the charts pick up its colors.
+        if (globalThis.MMTheme && state.settings) MMTheme.apply(state.settings.theme);
+        readTheme();
         const today = MM.latestPuzzleDate(new Date(), GAME);
         const all = MM.toList(state.solves);
         const timed = all.filter(
@@ -272,7 +290,7 @@ document.addEventListener("DOMContentLoaded", () => {
         return {
             title: { display: true, text: title },
             ticks: { callback: (v) => fmt(v) },
-            grid: { color: GRID },
+            grid: { color: C.grid },
             beginAtZero: false,
         };
     }
@@ -291,10 +309,10 @@ document.addEventListener("DOMContentLoaded", () => {
                     {
                         label: "Solve time",
                         data,
-                        borderColor: "#4c4c4c",
+                        borderColor: C.line,
                         borderWidth: dense ? 0 : 1.5,
-                        pointBackgroundColor: group.map((r) => (big(r.date) ? BIG : "#bdbdbd")),
-                        pointBorderColor: group.map((r) => (big(r.date) ? BIG : "#bdbdbd")),
+                        pointBackgroundColor: group.map((r) => (big(r.date) ? C.big : C.point)),
+                        pointBorderColor: group.map((r) => (big(r.date) ? C.big : C.point)),
                         pointRadius: dense ? 1.5 : 3,
                         pointHoverRadius: 5,
                         showLine: !dense,
@@ -303,7 +321,7 @@ document.addEventListener("DOMContentLoaded", () => {
                     {
                         label: `${windowSize}-solve average`,
                         data: MM.rollingMean(data, windowSize),
-                        borderColor: ACCENT,
+                        borderColor: C.accent,
                         borderWidth: 2,
                         pointRadius: 0,
                         hidden: group.length < windowSize,
@@ -312,7 +330,7 @@ document.addEventListener("DOMContentLoaded", () => {
                     {
                         label: "Trend",
                         data: MM.linearTrend(data),
-                        borderColor: "rgba(255,255,255,0.55)",
+                        borderColor: C.trend,
                         borderWidth: 1.5,
                         borderDash: [6, 4],
                         pointRadius: 0,
@@ -324,7 +342,7 @@ document.addEventListener("DOMContentLoaded", () => {
                 animation: dense ? false : undefined,
                 interaction: { mode: "nearest", intersect: false, axis: "x" },
                 scales: {
-                    x: { ticks: { maxTicksLimit: 5, maxRotation: 0, autoSkipPadding: 12 }, grid: { color: GRID } },
+                    x: { ticks: { maxTicksLimit: 5, maxRotation: 0, autoSkipPadding: 12 }, grid: { color: C.grid } },
                     y: timeAxis(),
                 },
                 plugins: {
@@ -373,12 +391,12 @@ document.addEventListener("DOMContentLoaded", () => {
             type: "bar",
             data: {
                 labels: h.labels,
-                datasets: [{ label: "Solves", data: h.counts, backgroundColor: ACCENT, borderRadius: 3 }],
+                datasets: [{ label: "Solves", data: h.counts, backgroundColor: C.accent, borderRadius: 3 }],
             },
             options: {
                 scales: {
                     x: { title: { display: true, text: "Solve time" }, ticks: { maxRotation: 45 }, grid: { display: false } },
-                    y: { title: { display: true, text: "Solves" }, ticks: { precision: 0 }, grid: { color: GRID } },
+                    y: { title: { display: true, text: "Solves" }, ticks: { precision: 0 }, grid: { color: C.grid } },
                 },
                 plugins: { legend: { display: false } },
             },
@@ -393,7 +411,7 @@ document.addEventListener("DOMContentLoaded", () => {
         const ctx = canvas.getContext("2d");
         ctx.clearRect(0, 0, canvas.width, canvas.height);
         if (text) {
-            ctx.fillStyle = "#777";
+            ctx.fillStyle = C.empty;
             ctx.font = "14px Segoe UI, sans-serif";
             ctx.textAlign = "center";
             ctx.fillText(text, canvas.width / 2, canvas.height / 2);
@@ -412,13 +430,13 @@ document.addEventListener("DOMContentLoaded", () => {
                     {
                         label: "Average",
                         data: order.map((d) => (by[d] ? by[d].mean : null)),
-                        backgroundColor: ACCENT,
+                        backgroundColor: C.accent,
                         borderRadius: 3,
                     },
                     {
                         label: "Best",
                         data: order.map((d) => (by[d] ? by[d].min : null)),
-                        backgroundColor: GOLD,
+                        backgroundColor: C.gold,
                         borderRadius: 3,
                     },
                 ],
@@ -480,7 +498,7 @@ document.addEventListener("DOMContentLoaded", () => {
                     {
                         label: "Average",
                         data: months.map((m) => m.mean),
-                        borderColor: ACCENT,
+                        borderColor: C.accent,
                         backgroundColor: "rgba(100,147,230,0.15)",
                         fill: true,
                         tension: 0.25,
@@ -489,7 +507,7 @@ document.addEventListener("DOMContentLoaded", () => {
                     {
                         label: "Best",
                         data: months.map((m) => m.min),
-                        borderColor: GOLD,
+                        borderColor: C.gold,
                         pointRadius: 0,
                         tension: 0.25,
                     },
@@ -528,7 +546,7 @@ document.addEventListener("DOMContentLoaded", () => {
         const byDate = new Map(timed.map((r) => [r.date, r]));
         const s = MM.summarize(timed.map((r) => r.sec));
         // Faster = brighter. Buckets from the user's own quartiles.
-        const shades = ["#1d3557", "#2f5597", "#4a78c9", "#7fa6f0"];
+        const shades = C.heat;
         const shade = (sec) =>
             !s ? shades[0] : sec <= s.p25 ? shades[3] : sec <= s.median ? shades[2] : sec <= s.p75 ? shades[1] : shades[0];
         // 53 columns ending this week; rows are Sun..Sat.
@@ -561,7 +579,7 @@ document.addEventListener("DOMContentLoaded", () => {
         $("heatmapMonths").replaceChildren(...months);
         $("heatmapLegend").replaceChildren(
             "Unsolved ",
-            el("i", { style: "background:#2a2a2a" }),
+            el("i", { style: `background:${C.subtle}` }),
             "  Slower ",
             ...shades.map((c) => el("i", { style: `background:${c}` })),
             " Faster"
@@ -813,6 +831,9 @@ document.addEventListener("DOMContentLoaded", () => {
         if (area !== "local") return;
         if (changes[MM.STORAGE_KEYS[GAME]] || changes.settings) load();
     });
+
+    // Redraw charts when the system switches light/dark ("Match system").
+    matchMedia("(prefers-color-scheme: light)").addEventListener("change", () => state.settings && render());
 
     if (location.hash === "#settings") {
         setTimeout(() => $("settings").scrollIntoView({ behavior: "smooth" }), 300);

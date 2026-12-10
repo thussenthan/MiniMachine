@@ -5,6 +5,7 @@
         <title>Statistics - MiniMachine</title>
         <link rel="icon" href="assets/images/logo.png" />
         <link rel="stylesheet" href="src/theme.css" />
+        <script src="src/theme.js"></script>
         <style>
             body {
                 padding: 20px;
@@ -26,7 +27,7 @@
                 margin: 0;
                 font-size: 26px;
                 font-weight: 700;
-                color: #fff;
+                color: var(--heading);
                 letter-spacing: -0.4px;
                 line-height: 1.1;
             }
@@ -59,11 +60,11 @@
                 font-size: 14px;
             }
             #gameTabs a:hover {
-                color: #fff;
+                color: var(--strong);
             }
             #gameTabs a.active {
                 background: var(--accent-color);
-                color: #fff;
+                color: var(--on-accent);
             }
             .inline-stats {
                 margin-left: auto;
@@ -113,7 +114,7 @@
                 border: 1px solid var(--border-color);
                 border-radius: 8px;
                 padding: 15px;
-                box-shadow: 0 2px 6px rgba(0, 0, 0, 0.5);
+                box-shadow: 0 2px 6px var(--shadow);
                 min-width: 0;
             }
             .card h2 {
@@ -141,7 +142,7 @@
                 text-decoration: none;
             }
             .list li a:hover {
-                color: #fff;
+                color: var(--strong);
                 text-decoration: underline;
             }
             .stats li {
@@ -193,7 +194,7 @@
             }
             .heatmap div {
                 border-radius: 2px;
-                background: #2a2a2a;
+                background: var(--subtle-bg);
             }
             .heatmap div.empty {
                 background: transparent;
@@ -266,6 +267,9 @@
             .settings small {
                 color: var(--muted);
             }
+            .settings select {
+                padding: 4px 8px;
+            }
             .settings input[type="time"] {
                 padding: 4px 8px;
             }
@@ -316,7 +320,7 @@
             .overlay {
                 position: fixed;
                 inset: 0;
-                background: rgba(0, 0, 0, 0.8);
+                background: var(--overlay-bg);
                 display: flex;
                 align-items: center;
                 justify-content: center;
@@ -325,7 +329,7 @@
             .overlay .panel {
                 width: 80vw;
                 height: 75vh;
-                background: #000;
+                background: var(--card-bg);
                 padding: 10px;
                 border-radius: 8px;
                 position: relative;
@@ -441,6 +445,14 @@
 
         <div class="card settings" id="settings" style="margin-top: 10px">
             <h2>Settings</h2>
+            <label>
+                Theme
+                <select data-setting="theme">
+                    <option value="system">Match system</option>
+                    <option value="light">Light</option>
+                    <option value="dark">Dark</option>
+                </select>
+            </label>
             <label><input type="checkbox" data-setting="autoSync" /> Auto-sync recent solves (all three games) when you open an NYT crossword page</label>
             <label><input type="checkbox" data-setting="showNextButton" /> Show the "Next unsolved" button on Mini, Midi and Crossword pages</label>
             <label><input type="checkbox" data-setting="showToasts" /> Show pop-ups on puzzle pages (solve saved, new personal best, …)</label>

@@ -4,6 +4,7 @@
         <meta charset="UTF-8" />
         <title>MiniMachine</title>
         <link rel="stylesheet" href="src/theme.css" />
+        <script src="src/theme.js"></script>
         <style>
             html,
             body {
@@ -27,7 +28,7 @@
                 margin: 0;
                 font-size: 20px;
                 font-weight: 700;
-                color: #fff;
+                color: var(--heading);
                 letter-spacing: -0.3px;
                 line-height: 1.15;
             }
@@ -195,7 +196,7 @@
             }
             .button-group button:hover,
             .button-group button.active {
-                color: #fff;
+                color: var(--on-accent);
             }
             .button-group svg {
                 width: 24px;
@@ -203,7 +204,7 @@
                 fill: var(--text-color);
             }
             .button-group button:hover svg {
-                fill: #fff;
+                fill: var(--on-accent);
             }
             .tabs {
                 display: grid;
@@ -228,7 +229,7 @@
             }
             .tabs button.active {
                 background: var(--accent-color);
-                color: #fff;
+                color: var(--on-accent);
             }
             #status {
                 font-size: 12px;
@@ -306,7 +307,7 @@
                 cursor: pointer;
             }
             #recent li:hover {
-                color: #fff;
+                color: var(--strong);
             }
             #footer {
                 margin-top: 8px;
