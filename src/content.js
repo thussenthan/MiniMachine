@@ -175,8 +175,16 @@
                     background: #1e1e1e; border-color: #333; font-size: 14px;
                     padding: 8px 16px 8px 10px; box-shadow: 0 8px 24px rgba(0,0,0,.35);
                 }
+                /* One line of text so "Next unsolved", the game and the chevron
+                   share a baseline; trimmed to cap height so it centers
+                   optically against the logo. */
+                .next .label {
+                    display: block; white-space: nowrap; line-height: 1;
+                    text-box: trim-both cap alphabetic;
+                }
                 .next b { font-weight: 600; }
-                .next small { color: #9a9a9a; font-size: 12px; }
+                .next small { color: #9a9a9a; font-size: 12px; margin-left: 4px; }
+                .next .chev { margin-left: 4px; }
                 .next:hover { background: #262c38; border-color: #6493e6; }
                 .next:hover small { color: #c9d6f2; }
                 .hide {
@@ -215,7 +223,7 @@
                 <div class="nextwrap hidden">
                     <button class="next">
                         <img class="logo" alt="" src="${logo}">
-                        <b>Next unsolved</b><small class="nextGame"></small> ›
+                        <span class="label"><b>Next unsolved</b><small class="nextGame"></small><span class="chev">›</span></span>
                     </button>
                     <button class="hide" title="Hide for now (turn it off in Settings)" aria-label="Hide Next unsolved button">×</button>
                 </div>
