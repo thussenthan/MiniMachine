@@ -10,7 +10,7 @@ It works in Chrome and other Chromium-based browsers (Edge, Brave, Arc) and only
 - **Super Speed sync (Sonic):** pulls your *entire* history: every Mini since 2014-08-21, every Midi since 2026-02-25 and every Crossword since 1993-11-21.
 - **Instant solve capture:** when you finish a puzzle, MiniMachine records your exact time from NYT and confirms it with an on-page pop-up (you can turn these off, or limit them to new personal bests, in Settings). If the API is unavailable, it falls back to reading the time from the page.
 - **Next unsolved:** a floating button on Mini, Midi and Crossword pages, plus a popup button, jump to your newest unsolved puzzle. The floating button can be turned off in Settings. MiniMachine checks NYT as it searches, so the answer is always current.
-- **Binge mode (optional):** automatically moves to the next unsolved puzzle a few seconds after each solve.
+- **Binge mode (optional):** automatically moves to the next unsolved puzzle after each solve, right away or after a delay you choose (2 seconds by default).
 - **Popup:** Mini / Midi / Crossword tabs, each with today's puzzle, your streak, best time, 30-day average and recent solves.
 - **Statistics page,** with a tab per game:
   - Fastest solves, plus mean, median, mode, spread and completion rate for the last week, month, year and all time.

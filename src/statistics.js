@@ -676,6 +676,7 @@ document.addEventListener("DOMContentLoaded", () => {
             else input.value = state.settings[key] ?? "";
         }
         document.querySelector('[data-setting="reminderTime"]').disabled = !state.settings.reminder;
+        document.querySelector('[data-setting="bingeDelay"]').disabled = !state.settings.autoAdvance;
         const pbOnly = document.querySelector('[data-setting="toastsPbOnly"]');
         pbOnly.disabled = !state.settings.showToasts;
         pbOnly.closest("label").classList.toggle("disabled", pbOnly.disabled);
@@ -729,7 +730,8 @@ document.addEventListener("DOMContentLoaded", () => {
     document.querySelectorAll("[data-setting]").forEach((input) =>
         input.addEventListener("change", async () => {
             const key = input.dataset.setting;
-            const value = input.type === "checkbox" ? input.checked : input.value;
+            const value =
+                input.type === "checkbox" ? input.checked : key === "bingeDelay" ? Number(input.value) : input.value;
             await MM.saveSettings({ [key]: value });
         })
     );

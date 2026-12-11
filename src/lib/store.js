@@ -34,6 +34,7 @@
         showToasts: true, // on-page pop-ups (solve saved, personal best, ...)
         toastsPbOnly: false, // ...but after a solve, only pop up for a new personal best
         autoAdvance: false, // binge mode: jump to next unsolved after a solve
+        bingeDelay: 2, // ...after this many seconds (0 = right away)
         excludeAssisted: false, // leave check/reveal solves out of stats
         badge: true, // show ✓ on the toolbar icon once today's Mini is solved
         reminder: false, // daily notification if today's Mini isn't solved

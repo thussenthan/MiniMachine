@@ -404,14 +404,20 @@
             : { title: "Solved!", detail: "Couldn't read the time; it'll sync later." };
         const next = () => goToUnsolved(game, MM.addDays(date, -1));
         if (settings.autoAdvance && !page.solvedAtLoad) {
+            const delay = Math.min(30, Math.max(0, Number(settings.bingeDelay ?? 2) || 0)) * 1000;
+            if (!delay) {
+                toast({ ...card, detail: `${card.detail} · Opening the next unsolved…` }, 0);
+                next();
+                return;
+            }
             let cancelled = false;
-            toast({ ...card, detail: `${card.detail} · Next unsolved in {s}s`, countdown: 4000 }, 4500, {
+            toast({ ...card, detail: `${card.detail} · Next unsolved in {s}s`, countdown: delay }, delay + 500, {
                 label: "Stay",
                 onClick: () => (cancelled = true),
             });
             setTimeout(() => {
                 if (!cancelled && page && page.date === date) next();
-            }, 4000);
+            }, delay);
         } else if (!settings.toastsPbOnly || card.pb) {
             toast(card, 7000, { label: "Next ›", onClick: next });
         }
